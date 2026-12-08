@@ -1,0 +1,89 @@
+﻿Protocol,Address,TagName,Access,DataType,Endianness,ScaleMultiplier,ScaleOffset,Units,PollMultiplier,HistoryMode,HistoryDeadband,HistoryMinSampleTimeMs,HistoryMaxSampleTimeMs,Description
+ModbusTCP,IR:8025,Val_SOC,RO,UINT32,ABCD,0.1,0,%,1,OnChange,1,500,10000,Actual SOC
+ModbusTCP,IR:8029,Val_P_MaxCharge,RO,UINT32,ABCD,1,0,kW,1,OnChange,100,500,10000,Max allowable charge power of energy storage power plant
+ModbusTCP,IR:8031,Val_P_MaxDischarge,RO,UINT32,ABCD,1,0,kW,1,OnChange,100,500,10000,Max allowable discharge power of energy storage power plant
+ModbusTCP,IR:8033,Val_P,RO,INT32,ABCD,1,0,kW,1,OnChange,100,500,10000,Target value of active power for energy storage power plant
+ModbusTCP,IR:8035,Val_Q,RO,INT32,ABCD,1,0,kvar,1,OnChange,100,500,10000,Target value of reactive power for energy storage power plant
+ModbusTCP,IR:8045,Val_P_POI,RO,INT32,ABCD,0.001,0,kW,1,OnChange,100,500,10000,Plant active power
+ModbusTCP,IR:8047,Val_F_POI,RO,UINT32,ABCD,0.001,0,Hz,1,OnChange,0.01,500,10000,Grid frequency
+ModbusTCP,IR:8049,Val_Q_POI,RO,INT32,ABCD,0.001,0,kvar,1,OnChange,1,500,10000,Plant reactive power
+ModbusTCP,IR:8114,Sts_FCAS_ResponseActive,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Primary frequency regulation action
+ModbusTCP,IR:8115,Sts_Stopped,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Plant running status: stop
+ModbusTCP,IR:8116,Sts_Standby,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Plant running status: standby
+ModbusTCP,IR:8117,Sts_Exporting,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Plant running status: discharging
+ModbusTCP,IR:8118,Sts_Importing,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Plant running status: charging
+ModbusTCP,IR:8119,Flt,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Plant running status: fault
+ModbusTCP,IR:8120,Sts_Remote,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Upper computer control allowed signal
+ModbusTCP,IR:8334,Sts_Plant,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Plant running status
+ModbusTCP,IR:8345,Alm_LC,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Device alarm
+ModbusTCP,IR:8346,Flt_LC,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Device fault
+ModbusTCP,IR:8349,Sts_P_CtrlActive,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Active power control running status
+ModbusTCP,IR:8350,Sts_F_CtrlActive,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Frequency control running status
+ModbusTCP,IR:8352,Sts_Q_CtrlActive,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Reactive power control running status
+ModbusTCP,IR:8353,Sts_Heartbeat,RO,UINT32,ABCD,1,0,/,1,OnChange,0,500,10000,Heartbeat counts
+ModbusTCP,IR:8433,Alm_PQM_Comms,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Electric meter communication abnormality instant
+ModbusTCP,IR:8437,Alm_PLC_Comms,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Northward equipment communication abnormality instant
+ModbusTCP,IR:8561,Val_SOH,RO,UINT32,ABCD,1,0,%,1,OnChange,1,500,10000,Energy storage soh
+ModbusTCP,IR:8573,Sts_GridFirst,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Remotely set to grid first
+ModbusTCP,IR:8576,Sts_FRM_Off,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Remotely set frequency regulation mode to off
+ModbusTCP,IR:8577,Sts_FRM_1,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Remotely set to frequency regulation mode 1
+ModbusTCP,IR:8578,Sts_FRM_2,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Remotely set to frequency regulation mode 2
+ModbusTCP,IR:8579,Sts_DCDC_Enabled,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Remotely enable/disable dcdc standby
+ModbusTCP,IR:8580,Sts_DC_Coupling,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,DC coupling control
+ModbusTCP,IR:8589,Sts_BESS_Disabled,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Remotely enable/disable ess
+ModbusTCP,IR:8592,Sts_PV_Disabled,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Remotely enable/disable pv
+ModbusTCP,IR:8607,Sts_P_SlopeCtrl,RO,UINT32,ABCD,1,0,/,1,OnChange,0,500,10000,Active power slope control
+ModbusTCP,IR:8609,Val_P_SlopeRising,RO,FLOAT32,CDAB,1,0,%Pn/s,1,OnChange,1,500,10000,Active rising slope
+ModbusTCP,IR:8611,Val_P_SlopeDeclining,RO,FLOAT32,CDAB,1,0,%Pn/s,1,OnChange,1,500,10000,Active decline slope
+ModbusTCP,IR:8613,Sts_Q_SlopeCtrl,RO,UINT32,ABCD,1,0,/,1,OnChange,0,500,10000,Reactive power slope control
+ModbusTCP,IR:8615,Val_Q_SlopeRising,RO,FLOAT32,CDAB,1,0,%Qn/s,1,OnChange,1,500,10000,Reactive power rise slope
+ModbusTCP,IR:8617,Val_Q_SlopeDeclining,RO,FLOAT32,CDAB,1,0,%Qn/s,1,OnChange,1,500,10000,Reactive power falling slope
+ModbusTCP,IR:8666,Val_P_BESS,RO,FLOAT32,CDAB,1,0,kW,1,OnChange,1,500,10000,Real-time DCDC active power
+ModbusTCP,IR:8668,Val_P_PV,RO,FLOAT32,CDAB,1,0,kW,1,OnChange,1,500,10000,Real-time PV active power
+ModbusTCP,IR:8691,Alm_PQM_BadData,RO,UINT16,ABCD,1,0,\,1,OnChange,0,500,10000,Fast frequency and meter data anomaly status
+ModbusTCP,IR:8692,Alm_DownstreamDevice,RO,UINT16,ABCD,1,0,\,1,OnChange,0,500,10000,Southbound device data anomaly status
+ModbusTCP,IR:8693,Alm_UpstreamDevice,RO,UINT16,ABCD,1,0,\,1,OnChange,0,500,10000,Northbound device data anomaly status
+ModbusTCP,IR:8950,Sts_F_DroopEnabled,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Frequency droop control
+ModbusTCP,IR:8951,Sts_FCAS_ResponseType,RO,UINT16,ABCD,1,0,/,1,OnChange,0,500,10000,Frequency response type
+ModbusTCP,IR:8970,Val_FCAS_Db,RO,FLOAT32,CDAB,1,0,Hz,1,OnChange,1,500,10000,Emergency FCAS action deadband fd
+ModbusTCP,IR:8972,Val_FCAS_F_Deviation,RO,FLOAT32,CDAB,1,0,Hz,1,OnChange,1,500,10000,Emergency FCAS frequency deviation threshold for full-scale response
+ModbusTCP,IR:8974,Val_FCAS_P_MaxDischarge,RO,FLOAT32,CDAB,1,0,MW,1,OnChange,1,500,10000,Emergency FCAS maximum output active power pa
+ModbusTCP,IR:8976,Val_FCAS_P_MaxAbsorption,RO,FLOAT32,CDAB,1,0,MW,1,OnChange,1,500,10000,Emergency FCAS maximum absorption active power pb
+ModbusTCP,HR:8199,Sp_P,RW,INT32,ABCD,1,1,kW,1,EveryPoll,NA,50,NA,Remoteely set fixed active power value
+ModbusTCP,HR:8203,Sp_Q,RW,INT32,ABCD,1,1,kvar,1,EveryPoll,NA,50,NA,Remoteely set fixed reactive power value
+ModbusTCP,HR:8205,Sp_PF,RW,INT32,ABCD,0.001,1,/,1,EveryPoll,NA,50,NA,Remoteely set fixed power factor value
+ModbusTCP,HR:8207,PCmd_P_Enable,RW,UINT16,ABCD,1,1,/,1,EveryPoll,NA,50,NA,Active power fixed value control
+ModbusTCP,HR:8208,PCmd_Q_Enable,RW,UINT16,ABCD,1,1,/,1,EveryPoll,NA,50,NA,Reactive power control
+ModbusTCP,HR:8210,PCmd_F_DroopCtrl,RW,UINT16,ABCD,1,1,/,1,EveryPoll,NA,50,NA,Frequency droop control
+ModbusTCP,HR:8212,PCmd_RemoteCtrl,RW,UINT16,ABCD,1,1,/,1,EveryPoll,NA,50,NA,Upper computer control allowed signal
+ModbusTCP,HR:8213,PCmd_P_RemoteCtrl,RW,UINT16,ABCD,1,1,/,1,EveryPoll,NA,50,NA,Remotee control of active power fixed value function
+ModbusTCP,HR:8215,PCmd_Q_RemoteCtrl,RW,UINT16,ABCD,1,1,,1,EveryPoll,NA,50,NA,Remotee control of reactive power fixed value function
+ModbusTCP,HR:8227,PCmd_PF_Enable,RW,UINT16,ABCD,1,1,/,1,EveryPoll,NA,50,NA,Power factor control
+ModbusTCP,HR:8219,PCmd_Run,RW,UINT16,ABCD,1,1,/,1,EveryPoll,NA,50,NA,Confirm to switch to auto-startup mode
+ModbusTCP,HR:8229,PSp_SoCUpperLimit,RW,FLOAT32,CDAB,100,1,%,1,EveryPoll,NA,50,NA,Soc upper limit level 1 protection
+ModbusTCP,HR:8231,PSp_SoCUpperRestartLimit,RW,FLOAT32,CDAB,100,1,%,1,EveryPoll,NA,50,NA,Soc upper limit level 1 recovery
+ModbusTCP,HR:8233,PSp_SoCLowerRestartLimit,RW,FLOAT32,CDAB,100,1,%,1,EveryPoll,NA,50,NA,Soc lower limit level 1 recovery
+ModbusTCP,HR:8235,PSp_SoCLowerLimit,RW,FLOAT32,CDAB,100,1,%,1,EveryPoll,NA,50,NA,Soc lower limit level 1 protection
+ModbusTCP,HR:8704,PCmd_FRM_Off,RW,UINT16,ABCD,1,1,/,1,EveryPoll,NA,50,NA,Remoteely set frequency regulation mode to off
+ModbusTCP,HR:8706,PCmd_FRM_2,RW,UINT16,ABCD,1,1,/,1,EveryPoll,NA,50,NA,Remoteely set to frequency regulation mode 2
+ModbusTCP,HR:8707,PCmd_DCDC_Enable,RW,UINT16,ABCD,1,1,/,1,EveryPoll,NA,50,NA,Remoteely enable/disable dcdc standby
+ModbusTCP,HR:8713,PCmd_BESS_Disable,RW,UINT16,ABCD,1,1,/,1,EveryPoll,NA,50,NA,Remoteely enable/disable ess
+ModbusTCP,HR:8714,PCmd_PV_Disable,RW,UINT16,ABCD,1,1,/,1,EveryPoll,NA,50,NA,Remoteely enable/disable pv
+ModbusTCP,HR:8729,PCmd_P_SlopeEnable,RW,UINT32,ABCD,1,1,/,1,None,NA,NA,NA,Active power slope control
+ModbusTCP,HR:8731,PSp_P_SlopeRising,RW,FLOAT32,CDAB,1,1,%Pn/s,1,None,NA,NA,NA,Active rising slope
+ModbusTCP,HR:8733,PSp_P_SlopeDeclining,RW,FLOAT32,CDAB,1,1,%Pn/s,1,None,NA,NA,NA,Active decline slope
+ModbusTCP,HR:8735,PCmd_Q_SlopeEnable,RW,UINT32,ABCD,1,1,/,1,None,NA,NA,NA,Reactive power slope control
+ModbusTCP,HR:8737,PSp_Q_SlopeRising,RW,FLOAT32,CDAB,1,1,%Qn/s,1,None,NA,NA,NA,Reactive power rise slope
+ModbusTCP,HR:8739,PSp_Q_SlopeDeclining,RW,FLOAT32,CDAB,1,1,%Qn/s,1,None,NA,NA,NA,Reactive power falling slope
+ModbusTCP,HR:8784,PCmd_ModeSwitching,RW,UINT16,ABCD,1,1,/,1,None,NA,NA,NA,DC coupling mode switching control
+ModbusTCP,HR:8806,PCmd_Reset,RW,UINT16,ABCD,1,1,,1,None,NA,NA,NA,Device Reset
+ModbusTCP,HR:8812,PSp_FCAS_ResponseType,RW,UINT16,ABCD,1,1,/,1,None,NA,NA,NA,Frequency response type
+ModbusTCP,HR:8829,PSp_FCAS_Db,RW,FLOAT32,CDAB,1,1,Hz,1,None,NA,NA,NA,Emergency FCAS action deadband
+ModbusTCP,HR:8831,PSp_FCAS_F_Deviation,RW,FLOAT32,CDAB,1,1,Hz,1,None,NA,NA,NA,Emergency FCAS full response frequency difference threshold
+ModbusTCP,HR:8833,PSp_FCAS_P_MaxDischarge,RW,FLOAT32,CDAB,1,1,MW,1,None,NA,NA,NA,FCAS Maximum Output Active Power Limit
+ModbusTCP,HR:8835,PSp_FCAS_P_MaxAbsorption,RW,FLOAT32,CDAB,1,1,MW,1,None,NA,NA,NA,FCAS Maximum Absorbed Active Power Limit
+ModbusTCP,HR:8856,PCmd_P_ClosedLoop,RW,UINT16,ABCD,1,1,/,1,None,NA,NA,NA,Active Power Control Closed Loop
+ModbusTCP,HR:8857,PCmd_Q_ClosedLoop,RW,UINT16,ABCD,1,1,/,1,None,NA,NA,NA,Reactive Power Control Closed Loop
+ModbusTCP,HR:8923,PCmd_EnableOutputRamp,RW,UINT16,ABCD,1,1,/,1,None,NA,NA,NA,Enable Arbitrage Ramping
+ModbusTCP,HR:10229,PSp_ExportLimit,RW,FLOAT32,CDAB,1,1,Gain,1,None,NA,NA,NA,Dynamic Export Setpoint Limit
+ModbusTCP,HR:10231,PSp_ImportLimit,RW,FLOAT32,CDAB,1,1,Gain,1,None,NA,NA,NA,Dynamic Import Setpoint Limit

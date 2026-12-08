@@ -83,5 +83,6 @@ Thumbs.db
 .agents/
 
 # Misc
-docs/refs/
+docs/refs/*
+!docs/refs/projectInitDef/
 manifest.generation/

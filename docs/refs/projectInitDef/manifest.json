@@ -1,0 +1,45 @@
+{
+  "schema_version": "1.0",
+  "session_name": "FAT_Substation_Feeder1",
+  "defaults": {
+    "client_ip": "10.0.1.5",
+    "connect_timeout_ms": 3000,
+    "reconnect_delay_ms": 5000,
+    "inter_frame_delay_ms": 0,
+    "coalesce_max_gap": 4,
+    "max_registers_per_read": 125,
+    "max_coils_per_read": 2000,
+    "force_multiple_writes": false,
+    "enable_tag_history": true
+  },
+  "target_servers": [
+    {
+      "enabled": true,
+      "name": "RTAC_Client_to_Relay_Server",
+      "protocol": "ModbusTCP",
+      "read_only": false,
+      "server_ip": "10.0.1.20",
+      "server_port": 502,
+      "server_protocol_address_id": 1,
+      "poll_period_ms": 500,
+      "poll_timeout_ms": 2000,
+      "poll_retries": 1, 
+      "tag_prefix": "Feeder1_",
+      "tag_mapping_csv": "relay_modbus_tags.csv"
+    },
+    {
+      "enabled": false,
+      "name": "SCADA_Master_to_RTAC_Outstation",
+      "protocol": "ModbusTCP",
+      "read_only": true,
+      "client_port": 21002,
+      "server_ip": "10.0.1.10",
+      "server_port": 802,
+      "server_protocol_address_id": 100,
+      "poll_period_ms": 2000,
+      "poll_timeout_ms": 2500,
+      "poll_retries": 3, 
+      "tag_mapping_csv": "rtac_modbus_tags.csv"
+    }
+  ]
+}

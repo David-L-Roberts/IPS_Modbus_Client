@@ -1,0 +1,37 @@
+# IPS Modbus Client Specification
+
+## Destination
+
+Produce a complete, implementation-ready specification (`.scratch/modbus-tcp-client/spec.md`), paired with root `GLOSSARY.md` and ADRs in `docs/adr/` for hard-to-reverse architectural choices, leaving zero open design questions before breaking the work into implementation tickets via `/to-tickets`.
+
+## Notes
+
+- **Domain**: Cross-platform `.NET 8.0` (`net8.0`) C# Modbus TCP client CLI (`ipsModbusClient`) targeting `win-x64` and `linux-x64`, with self-contained single-file publish builds and `TreatWarningsAsErrors=true`.
+- **Source inputs**: [userPrompt.md](../../docs/refs/projectInitDef/userPrompt.md), [manifest.json](../../docs/refs/projectInitDef/manifest.json), and [Modbus IO List-EMS3000-3x4x_Filt.csv](../../docs/refs/projectInitDef/Modbus%20IO%20List-EMS3000-3x4x_Filt.csv).
+- **Standing priorities**: Maintainability, Observability, Testability (unit testable without external binaries/applications), and Extensibility strictly over micro-optimizations; strong domain typing (enums and value objects over unconstrained primitives).
+- **Library stance**: Prefer an existing mature Modbus TCP library unless a custom stack yields significant advantages (evaluated in research).
+- **Database stance**: Target PostgreSQL 16+ / TimescaleDB 2.x. Keep database credentials/connection details out of `session_manifest.json` so manifests remain shareable; support DB config file, CLI flags, and environment variables. Allow running without a database whenever tag history is disabled or in standalone CLI modes.
+- **Observability stance**: Account for future OpenTelemetry-compliant metrics, traces/spans, and logs; include parts that are seamless in v1 (such as OpenTelemetry-compatible structured logging / instrumentation hooks).
+- **Skills for every session**: Consult `grilling` and `domain-modeling` on HITL tickets (`GLOSSARY.md` updated inline as terms crystallize; ADRs created sparingly in `docs/adr/` only when hard-to-reverse, surprising, and a real trade-off); consult `research` on AFK research tickets.
+
+## Decisions so far
+
+<!-- One line per closed ticket: title link + one-line gist -->
+
+- [Evaluate .NET 8 Modbus TCP libraries vs custom stack](issues/01-research-dotnet-modbus-libraries.md): Thin custom `.NET 8` Modbus TCP codec/transport (~300–400 LOC) beats libraries on async `CancellationToken`, raw ADU/RTT capture, `0x16`, and socket-free tests; fallback is `NModbus 3.0.83` + `IStreamResource` decorator ([research report](research/dotnet-modbus-libraries.md))
+- [Evaluate .NET 8 CLI, REPL, CSV, and OpenTelemetry packages](issues/02-research-dotnet-cli-repl-otel-packages.md): `System.CommandLine` `2.0.0` (or `CliFx` `3.0.1`), `Spectre.Console` for human tables only, modal `Channel`-coordinated REPL, custom RFC 4180 CSV parser (or `CsvHelper` `34.1.0` `[CsvRecord]`), and BCL `ActivitySource`/`Meter` + `[LoggerMessage]` on `stderr` with opt-in `HttpProtobuf` OTLP ([research report](research/dotnet-cli-repl-otel-packages.md))
+- [Research TimescaleDB 2.x, Npgsql 8, and Grafana time-series patterns](issues/03-research-timescaledb-npgsql-grafana-patterns.md): Tall hypertable (`session_id`, `tag_id`, `time`) with sparse typed columns (`NUMERIC(20,0)` for `UINT64`), `UNNEST` + `ON CONFLICT DO NOTHING` replay, single-file embedded SQL/DbUp, and Grafana `TIMESTAMPTZ` array-filtered queries ([research report](research/timescaledb-npgsql-grafana-patterns.md))
+
+## Not yet specified
+
+- **Interactive REPL & live-polling console UX prototype**: After interactive writes and REPL semantics are settled, determine whether a quick terminal prototype is needed to verify concurrent background polling output alongside an interactive write prompt on both Windows and Linux.
+- **Solution structure, test double architecture, and single-file build contract**: Once the Modbus stack, TimescaleDB/buffering layer, CLI, and OpenTelemetry choices are locked, specify the `.NET 8` project layout, in-memory/loopback Modbus test harness (zero external binaries), and `win-x64`/`linux-x64` single-file build & verification contract.
+- **Final specification assembly and consistency audit**: Synthesize all resolved ticket answers into `.scratch/modbus-tcp-client/spec.md`, cross-checking every section against `GLOSSARY.md`, ADRs, and the sample manifest/CSV before handoff to `/to-tickets`.
+
+## Out of scope
+
+- **Modbus UDP and Modbus RTU implementations**: Only clean internal protocol/transport extension seams are in scope; actual UDP/serial implementations are deferred.
+- **Modbus/TCP Security (TLS / mTLS)**: Plain Modbus TCP on configurable ports (including non-default ports such as `802`) only; TLS and certificate authentication are out of scope.
+- **Grafana dashboards and built-in visualization UI**: No charting components in `ipsModbusClient` and no Grafana dashboard JSON provisioning; only TimescaleDB schema and verification SQL queries are in scope.
+- **TimescaleDB hosting and infrastructure provisioning**: External database provisioning/operations are out of scope; only schema, initialization/migration behavior, and client ingestion/resilience semantics are in scope.
+- **Production implementation code**: This map covers design decisions and specification only; coding happens after handoff.
