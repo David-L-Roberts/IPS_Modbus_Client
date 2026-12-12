@@ -24,6 +24,26 @@ _Avoid_: TCP session
 A named, typed, scaled engineering variable mapped to a Modbus register, bit, or coil address in a Tag Mapping CSV.
 _Avoid_: Point
 
+**Base Tag Name**:
+A Tag's unprefixed identifier as authored in a Tag Mapping CSV, reusable across multiple Target Servers.
+_Avoid_: Local tag name, raw tag name
+
+**Tag Name**:
+A Tag's effective, Session-unique identifier formed by prepending its Target Server's `tag_prefix` to its Base Tag Name.
+_Avoid_: Qualified tag name, full tag name, tag key
+
 **Tag Mapping CSV**:
 A comma-separated definition file mapping Modbus addresses to Tags, including wire decoding, engineering scaling, polling cadence, and history rules.
 _Avoid_: Register list, IO table
+
+**Tag Sample**:
+A timestamped engineering reading or comms-loss quality marker for a single Tag recorded within a Session.
+_Avoid_: Reading, data point, telemetry row
+
+**Sample Quality**:
+The validity state of a Tag Sample indicating whether the Modbus acquisition succeeded or why it failed.
+_Avoid_: Status flag, health code
+
+**Write Audit Record**:
+A persisted record of a Modbus write executed against a Tag during a Session, including its verification and execution outcome.
+_Avoid_: Command log, write event
