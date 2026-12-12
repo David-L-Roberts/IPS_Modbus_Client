@@ -47,3 +47,7 @@ _Avoid_: Status flag, health code
 **Write Audit Record**:
 A persisted record of a Modbus write executed against a Tag during a Session, including its verification and execution outcome.
 _Avoid_: Command log, write event
+
+**Outage Spool**:
+A bounded local storage area holding unsent Tag Samples, Write Audit Records, and Session metadata during a database outage until they can be replayed into TimescaleDB.
+_Avoid_: WAL, disk cache, dead-letter queue
