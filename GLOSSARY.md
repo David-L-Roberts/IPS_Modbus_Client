@@ -17,7 +17,7 @@ A configured Modbus server endpoint entry within a Session Manifest, specifying 
 _Avoid_: Device pair, channel, slave
 
 **Connection**:
-The underlying TCP socket linking the client to a Target Server.
+The underlying TCP socket linking the client to a remote Modbus endpoint (dedicated to one Target Server by default, or explicitly shared across multiple Target Servers targeting a TCP-to-RTU gateway).
 _Avoid_: TCP session
 
 **Tag**:
