@@ -1,6 +1,6 @@
 # IPS Modbus Client
 
-Domain vocabulary for `ipsModbusClient`, a cross-platform Modbus TCP client CLI and tag history collector for industrial commissioning and testing.
+Domain vocabulary for `ipsModbusClient` (part of the Industrial Protocol Suite, IPS), a cross-platform Modbus TCP client CLI and tag history collector for industrial commissioning and testing.
 
 ## Language
 
