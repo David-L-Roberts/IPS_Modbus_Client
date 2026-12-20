@@ -35,13 +35,14 @@ Resolved through grilling rounds 1–2; IPS (Industrial Protocol Suite) context 
   - `modbus.write` (`Internal`): wraps a logical write and any `--verify` read-back (`target_server`, `tag_name`, `verified`, `outcome`).
   - `db.flush_batch` (`Client`): per TimescaleDB `UNNEST` batch flush (`table`, `batch_size`, `db_state`).
   - `db.replay_segment` (`Client`): per Outage Spool segment replay (`session_id`, `batch_size`, `db_state`).
+  - *(Extended in [Design Batch / Script execution mode for device profile operations](12-batch-profile-execution.md) with `batch.run` and `batch.step` `Internal` spans.)*
 - **Suite-ready `Meter` catalog** (OTel dot-separated naming):
   - **Modbus client (`ips.modbus.client.*`)**: `ips.modbus.client.transactions` (`Counter<long>`, `{transaction}`), `ips.modbus.client.transaction.duration` (`Histogram<double>`, `ms`), `ips.modbus.client.retries` (`Counter<long>`), `ips.modbus.client.reconnects` (`Counter<long>`), `ips.modbus.client.poll.overruns` (`Counter<long>`), `ips.modbus.client.connections.online` (`ObservableGauge<int>`).
   - **Shared IPS DB & Outage Spool (`ips.db.*`, unifying the 8 hooks from [Design database outage resilience, buffering, and replay](08-database-outage-resilience-and-buffering.md) plus write audits, disambiguated across suite apps by `service.name`)**: `ips.db.samples.written` (`Counter<long>`), `ips.db.samples.buffered` (`ObservableGauge<long>`), `ips.db.spool.bytes` (`ObservableGauge<long>`), `ips.db.samples.dropped` (`Counter<long>`, `reason = overflow | permanent`), `ips.db.outage.active` (`ObservableGauge<int>`), `ips.db.reconnect.attempts` (`Counter<long>`), `ips.db.replay.active` (`ObservableGauge<int>`), `ips.db.writes.audited` (`Counter<long>`).
 
 ### 3. Console `stderr` Logging, Levels, Precedence, and Runtime Toggling
 - **Strict stream isolation**: `Microsoft.Extensions.Logging` writes exclusively to `stderr` (`LogToStandardErrorThreshold = LogLevel.Trace`); `stdout` remains strictly primary command data.
-- **Command-aware default levels**: `Warning` for ad-hoc commands (`read`, `write`, `poll`, `bench`, `validate`, `repl`); `Information` for lifecycle milestones in `run` and `db` (Session start/stop, Target Server online/offline transitions, coalescing fallback, DB state transitions, write audits — never per-poll noise).
+- **Command-aware default levels**: `Warning` for ad-hoc commands (`read`, `write`, `poll`, `bench`, `validate`, `repl`); `Information` for lifecycle milestones in `run`, `batch`, and `db` (Session start/stop, Target Server online/offline transitions, coalescing fallback, DB state transitions, write audits — never per-poll noise).
 - **CLI flags, environment variable, and precedence**:
   - Global `--log-level <trace|debug|info|warn|error|none>`, environment variable `IPS_LOG_LEVEL`, and `--verbose` (`-v`) as shorthand for `Debug`.
   - Precedence: explicit `--log-level` / `--verbose` > `IPS_LOG_LEVEL` > command default. Passing both `--log-level` and `--verbose` together fails validation with exit code `2`.

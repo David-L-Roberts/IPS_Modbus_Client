@@ -12,6 +12,10 @@ _Avoid_: TCP session, REPL session
 A shareable JSON configuration file defining a Session's name, shared defaults, and one or more Target Servers (excluding database credentials).
 _Avoid_: Config file, batch script
 
+**Batch Script**:
+A declarative JSON execution plan paired with a Session Manifest that defines an ordered sequence of Modbus reads, writes, assertions, waits, delays, and background polling controls for device commissioning or automated testing.
+_Avoid_: Batch manifest, profile config, test script
+
 **Target Server**:
 A configured Modbus server endpoint entry within a Session Manifest, specifying network addressing, Unit ID, polling settings, and a Tag Mapping CSV.
 _Avoid_: Device pair, channel, slave

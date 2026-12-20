@@ -93,7 +93,7 @@ Resolved through grilling rounds 1–2 (no `GLOSSARY.md` changes or ADRs require
 | `2` | CLI argument, Session Manifest, Tag Mapping CSV, or pre-flight validation error (including `--read-only` local policy block or `RO`/`WO` access violation) |
 | `3` | TCP connection, DNS/local-bind, transport, timeout, or target `Offline` failure |
 | `4` | Modbus protocol exception (`0x01`–`0x0B`) or MBAP framing/protocol error |
-| `5` | Write `--verify` read-back mismatch |
+| `5` | Write `--verify` read-back mismatch *(broadened in [Design Batch / Script execution mode for device profile operations](12-batch-profile-execution.md) to also cover `batch` `assert`/`wait_until` mismatches)* |
 | `6` | Fatal database error (missing DB config when history active, unreachable DB at startup without `--db-allow-offline-start`, permanent auth/schema/privilege error, or `db` subcommand failure) |
 | `130` | Interrupted by `SIGINT` (`Ctrl+C`) / `SIGTERM` during finite commands (`read`, `write`, `batch`, `bench`, `db`, finite `poll --count`/`--duration`) |
 
