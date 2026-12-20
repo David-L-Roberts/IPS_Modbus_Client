@@ -2,7 +2,7 @@
 
 ## Destination
 
-Produce a complete, implementation-ready specification (`.scratch/modbus-tcp-client/spec.md`), paired with root `GLOSSARY.md` and ADRs in `docs/adr/` for hard-to-reverse architectural choices, leaving zero open design questions before breaking the work into implementation tickets via `/to-tickets`.
+Produce a complete, implementation-ready specification (`.scratch/ips-modbus-client/spec.md`), paired with root `GLOSSARY.md` and ADRs in `docs/adr/` for hard-to-reverse architectural choices, leaving zero open design questions before breaking the work into implementation tickets via `/to-tickets`.
 
 ## Notes
 
