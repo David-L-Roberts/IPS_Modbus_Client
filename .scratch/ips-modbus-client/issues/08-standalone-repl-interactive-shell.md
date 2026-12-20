@@ -1,0 +1,14 @@
+# 08: Standalone repl interactive commissioning shell
+
+**What to build:** Deliver `ipsModbusClient repl`, a standalone interactive commissioning shell (no DB **Session**, no automatic background polling) with cross-platform line editing, command and **Tag Name** tab completion, live `watch`, scripted piped `stdin` support, and full write safety guardrails—built on a reusable interactive command engine ready for `run -i`.
+
+**Blocked by:** 06: Coalescing engine, Connection retry/reconnect resilience, --out streaming, and ad-hoc poll
+
+**Status:** ready-for-agent
+
+- [ ] `IReplLineReader` seam is backed by `PrettyPrompt` (`4.1.1`) on interactive TTYs (providing history, line editing, `Ctrl+C` clearing the current input line, and command + **Tag Name** tab completion on both `win-x64` and `linux-x64`) and by a plain `TextReader` on redirected `stdin` and unit tests (ignoring blank lines and `#` comments) (spec §8.1–§8.2).
+- [ ] Supports all three startup modes: bare (`ipsModbusClient repl`), pre-connected (`--host <ip> [--port 502] [--unit-id 1] [--tags <csv>]`), and manifest-loaded (`--manifest <path>`), with zero database CLI flags exposed on `repl` (spec §7.1, §8.1).
+- [ ] Implements all shared interactive commands (`read`, `write` for mapped **Tag**s and raw addresses including FC `0x16` masks and `--force-multiple-writes`, `watch [filter...] [--on-change] [--interval-ms <ms>]`, `tags [filter]`, `status`, `target [name]`, `hex [on|off]`, `verbose [on|off]` toggling between `Debug` and startup level, `help [command]`, `exit`/`quit`) plus `repl`-only commands (`connect`, `disconnect`, `load-tags <csv-path>`) (spec §8.3, §10.3).
+- [ ] Prompt reflects connection and safety state (`ips> `, `ips[host:port uid=N]> `, `ips[TargetName]> `, appending `[RO]` when global or active **Target Server** read-only applies); `watch` runs strictly modally (`ReadLineAsync` never active concurrently with streaming table output) and returns cleanly to the prompt on `Enter` or `Ctrl+C` (spec §8.2–§8.3).
+- [ ] Enforces full write safety guardrails: pre-flight `--read-only`/`read_only`/`RO`/`IR`/`DI`/`WO + --verify`/inverse-scaling/`Offline` checks before prompting, universal per-write `[y/N]` confirmation on `stderr` with no sticky `confirm off` toggle, piped `stdin` writes requiring `--yes`/`-y`/`--force` (exit `2` otherwise), and wire-exact `--verify` read-back; non-fatal command errors print to `stderr` and return to the prompt (piped `stdin` exits `0` or the last non-zero exit code) (spec §8.1, §8.3–§8.4).
+- [ ] Offline CLI tests using `ScriptedReplLineReader` and the in-memory duplex Modbus server verify all three startup modes, shared and `repl`-only commands, modal `watch`, dynamic `hex`/`verbose` toggles, read-only and confirmation enforcement, and piped `stdin` execution (spec §11.2).
