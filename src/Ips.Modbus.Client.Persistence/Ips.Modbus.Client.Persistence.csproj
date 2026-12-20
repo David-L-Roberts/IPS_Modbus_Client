@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Ips.Modbus.Client.Persistence</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ips.Modbus.Client.Core\Ips.Modbus.Client.Core.csproj" />
+  </ItemGroup>
+</Project>

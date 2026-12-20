@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>ipsModbusClient</AssemblyName>
+    <RootNamespace>Ips.Modbus.Client.Cli</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Ips.Modbus.Client.Core\Ips.Modbus.Client.Core.csproj" />
+    <ProjectReference Include="..\Ips.Modbus.Client.Persistence\Ips.Modbus.Client.Persistence.csproj" />
+    <ProjectReference Include="..\Ips.Modbus.Protocol\Ips.Modbus.Protocol.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.CommandLine" />
+    <PackageReference Include="Spectre.Console" />
+  </ItemGroup>
+</Project>

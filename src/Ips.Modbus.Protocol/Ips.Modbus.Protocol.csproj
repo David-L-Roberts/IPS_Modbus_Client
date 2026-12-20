@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Ips.Modbus.Protocol</RootNamespace>
+  </PropertyGroup>
+</Project>
