@@ -51,7 +51,7 @@ Resolved through grilling rounds 1–2; IPS (Industrial Protocol Suite) context 
 - **Stable `[LoggerMessage]` `EventId` ranges**: `1000–1999` (CLI/Config/Session), `2000–2999` (Modbus Transport/Connection/Polling), `3000–3999` (Writes/Verify/Safety), `4000–4999` (Database/Outage Spool/Replay), `5000–5999` (Logging/Diagnostics).
 
 ### 4. `file_logging`, Rolling `.log` Files, Format, and `--hex-dump` Mirroring
-- **Top-level Session Manifest properties** (strictly top-level in `session_manifest.json`, not valid inside `defaults` or `target_servers`):
+- **Top-level Session Manifest properties** (strictly top-level in `session_manifest.jsonc`, not valid inside `defaults` or `target_servers`):
   - `file_logging` (optional bool, default `false`)
   - `file_logging_max_file_size_mb` (optional integer, default `10`, valid `>= 1`)
   - `file_logging_max_files` (optional integer, default `10`, valid `>= 1`)

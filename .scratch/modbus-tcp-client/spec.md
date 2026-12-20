@@ -15,7 +15,7 @@
 2. **Unit testability without external binaries**: Every `src/` layer is unit-testable with zero external simulators, zero real network sockets, and zero Docker services.
 3. **Cross-platform target**: `.NET 8.0` (`net8.0`), compiling with zero warnings (`TreatWarningsAsErrors=true`) and running identically on Windows (`win-x64`) and Linux (`linux-x64`) as self-contained single-file executables.
 4. **Strong domain typing**: Model finite sets and constrained values with C# `enum` types and strongly typed value objects instead of unconstrained strings or primitives.
-5. **No secrets in Session Manifests**: Database credentials and connection strings are strictly excluded from `session_manifest.json` so manifests remain shareable.
+5. **No secrets in Session Manifests**: Database credentials and connection strings are strictly excluded from `session_manifest.jsonc` so manifests remain shareable.
 6. **Zero-database standalone operation**: Running without TimescaleDB is supported whenever Tag history is disabled across all enabled Target Servers, or in standalone CLI modes (`read`, `write`, `poll`, `repl`, `bench`, `validate`, `batch --no-db`).
 
 ### 1.2 Reference Inputs
@@ -184,8 +184,9 @@ Recorded in [ADR 0002](../../docs/adr/0002-custom-dotnet-modbus-tcp-stack.md). `
 
 ## 5. Session Manifest, Connection Lifecycle, Coalescing, and Polling
 
-### 5.1 Strict `session_manifest.json` Schema (`schema_version == "1.0"`)
-- Parsed with `JsonUnmappedMemberHandling.Disallow` (unknown JSON properties fail validation).
+### 5.1 Strict `session_manifest.jsonc` Schema (`schema_version == "1.0"`)
+- **Shared JSONC parsing contract** (applies to all human-authored JSON inputs: **Session Manifest**, **Batch Script**, and `--db-config`): Parsed with native `.NET 8` `System.Text.Json` using `ReadCommentHandling = JsonCommentHandling.Skip` (`//` line comments and `/* ... */` block comments), `AllowTrailingCommas = true`, and `UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow` (unknown properties fail validation; zero extra dependencies; accurate syntax error line/column reporting preserved).
+- **File extensions & strict outputs**: Input loading is extension-agnostic at runtime (accepts `.jsonc`, `.json`, or any explicit path passed to `--manifest`, `<batch-file>`, or `--db-config`). `.jsonc` is the canonical documented convention so editors do not flag comments. All machine-generated outputs (`--format json`/`ndjson`, `--out`, `--poll-out`, `--log-format json`) and Outage Spool files (`session.json`, `*.ndjson`) remain strict RFC 8259 JSON.
 - **Collect-all validation**: Validate the entire manifest and all enabled Target Servers' Tag Mapping CSVs, reporting every error before failing startup.
 - **Path resolution**: Relative `tag_mapping_csv` paths resolve against the manifest file's parent directory (normalized cross-platform).
 - **`enabled: false` entries**: Validate JSON field types and bounds (so disabled configs do not silently rot), but skip loading their `tag_mapping_csv` and skip Tag uniqueness, DB registration, and network setup.
@@ -273,13 +274,14 @@ Recorded in [ADR 0001](../../docs/adr/0001-timescaledb-hypertable-schema-and-del
 - **`session_id`**: Client-generated `UUIDv7` (`UuidV7.NewGuid(TimeProvider)`) created before any DB round-trip so offline outage buffering can stamp IDs immediately.
 - **Repeated `session_name`**: Always creates a **new** Session with a fresh `session_id` (never silently merged or rejected).
 - **Shutdown vs crash**: Graceful completion or `SIGINT`/`SIGTERM` updates `ended_at = now()` and `status = 'completed'` (or `'failed'` on fatal error / interrupted `batch`). Abrupt termination (`SIGKILL` / power loss) leaves `status = 'running'` and `ended_at IS NULL` (no background heartbeat updater or orphan reaper).
+- **Persisted manifest (`manifest_json` & `manifest_sha256`)**: Because PostgreSQL `JSONB` rejects comments and trailing commas, the validated manifest is parsed via `JsonDocument` (`CommentHandling = JsonCommentHandling.Skip`, `AllowTrailingCommas = true`) and serialized to compact UTF-8 strict RFC 8259 JSON (`WriteIndented = false`). That strict JSON is stored in `sessions.manifest_json` (schema unchanged; comments remain in the source file only, with no extra raw column) and duplicated in Outage Spool `session.json`. `sessions.manifest_sha256` is the SHA-256 hex digest of those exact compact UTF-8 bytes so comment, whitespace, and `CRLF`/`LF` edits preserve the same semantic config hash across `win-x64` and `linux-x64`.
 
 ### 6.2 Database Connection & Tuning Configuration (5-Tier Precedence)
-Database credentials are strictly excluded from `session_manifest.json`. Precedence (highest → lowest):
+Database credentials are strictly excluded from `session_manifest.jsonc`. Precedence (highest → lowest):
 1. **CLI flags**: `--db-connection-string` OR discrete `--db-host`, `--db-port`, `--db-name`, `--db-user`, `--db-password`, `--db-ssl-mode`; plus `--db-config <path>`, `--no-auto-migrate`, `--db-allow-offline-start`, `--db-spool-dir`, `--db-spool-max-mb`, `--db-shutdown-timeout-ms`.
 2. **`IPS_DB_*` environment variables**: `IPS_DB_CONNECTION_STRING` OR `IPS_DB_HOST`, `IPS_DB_PORT`, `IPS_DB_NAME`, `IPS_DB_USER`, `IPS_DB_PASSWORD`, `IPS_DB_SSL_MODE`; plus `IPS_DB_ALLOW_OFFLINE_START`, `IPS_DB_SPOOL_DIR`, `IPS_DB_SPOOL_MAX_MB`, `IPS_DB_SHUTDOWN_TIMEOUT_MS`, `IPS_DB_BATCH_SIZE`, `IPS_DB_FLUSH_INTERVAL_MS`, `IPS_DB_MEMORY_BUFFER_CAPACITY`, `IPS_DB_WRITE_BUFFER_CAPACITY`, `IPS_DB_SPOOL_SEGMENT_MB`, `IPS_DB_RECONNECT_MIN_DELAY_MS`, `IPS_DB_RECONNECT_MAX_DELAY_MS`, `IPS_DB_REPLAY_BATCH_SIZE`, `IPS_DB_REPLAY_BATCH_DELAY_MS`.
 3. **Standard libpq `PG*` environment variables** (connection fields only): `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `PGSSLMODE`.
-4. **JSON DB configuration file (`--db-config <path>`)**: Accepts `connection_string` OR discrete `host`, `port` (default `5432`), `database`, `username`, `password`, `ssl_mode` (default `Prefer`), plus optional tuning fields below.
+4. **JSONC DB configuration file (`--db-config <path>`)**: Parsed with the shared JSONC `System.Text.Json` options (`//`, `/* */`, trailing commas, `JsonUnmappedMemberHandling.Disallow`; extension-agnostic at runtime). Accepts `connection_string` OR discrete `host`, `port` (default `5432`), `database`, `username`, `password`, `ssl_mode` (default `Prefer`), plus optional tuning fields below.
 5. **Built-in defaults**:
 
 | JSON Key (`--db-config`) | Default | Notes |
@@ -319,8 +321,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     status          TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
     cli_version     TEXT NOT NULL,
     host_name       TEXT NOT NULL,
-    manifest_sha256 TEXT NOT NULL,
-    manifest_json   JSONB NOT NULL -- sanitized; never contains DB credentials
+    manifest_sha256 TEXT NOT NULL, -- SHA-256 of compact comment-stripped UTF-8 manifest JSON
+    manifest_json   JSONB NOT NULL -- comment-stripped strict JSON; sanitized, never contains DB credentials
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_name_started ON sessions (session_name, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions (started_at DESC);
@@ -703,8 +705,8 @@ Built with **`System.CommandLine` (`2.0.x`)** and **`Spectre.Console`** (strictl
 ## 9. Batch Script Execution (`batch`)
 
 ### 9.1 Input Artifact & Mandatory Session Manifest
-- Strict `snake_case` JSON file (`schema_version == "1.0"`, `JsonUnmappedMemberHandling.Disallow`) kept separate from `session_manifest.json`.
-- **Session Manifest always required**: supplied via `"manifest"` in the Batch Script JSON (resolved relative to the Batch Script's parent directory) and/or CLI `--manifest <path>` (CLI overrides JSON; omitting both exits `2`).
+- Strict `snake_case` JSONC file (`schema_version == "1.0"`, `ReadCommentHandling = JsonCommentHandling.Skip`, `AllowTrailingCommas = true`, `JsonUnmappedMemberHandling.Disallow`; extension-agnostic at runtime, canonically `.jsonc`) kept separate from `session_manifest.jsonc`.
+- **Session Manifest always required**: supplied via `"manifest"` in the Batch Script JSONC (resolved relative to the Batch Script's parent directory) and/or CLI `--manifest <path>` (CLI overrides JSONC; omitting both exits `2`).
 - **Invocations**:
   - `ipsModbusClient batch <batch-file> [--manifest <path>] [--yes|-y|--force] [--verify] [--continue-on-error] [--dry-run] [--no-db] [--out <path>] [--out-format <csv|ndjson>] [--out-overwrite] [--poll-out <path>] [--poll-out-format <csv|ndjson>] [--poll-out-overwrite]` (+ global and DB flags).
   - `ipsModbusClient validate --batch <batch-file> [--manifest <path>]`: offline zero-network collect-all validation of the Batch Script, Session Manifest, and enabled CSVs.

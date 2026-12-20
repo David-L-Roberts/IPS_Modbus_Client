@@ -9,11 +9,11 @@ A named execution run (e.g., `FAT_Substation_Feeder1`) identified by a unique se
 _Avoid_: TCP session, REPL session
 
 **Session Manifest**:
-A shareable JSON configuration file defining a Session's name, shared defaults, and one or more Target Servers (excluding database credentials).
+A shareable JSONC (JSON with comments) configuration file defining a Session's name, shared defaults, and one or more Target Servers (excluding database credentials).
 _Avoid_: Config file, batch script
 
 **Batch Script**:
-A declarative JSON execution plan paired with a Session Manifest that defines an ordered sequence of Modbus reads, writes, assertions, waits, delays, and background polling controls for device commissioning or automated testing.
+A declarative JSONC (JSON with comments) execution plan paired with a Session Manifest that defines an ordered sequence of Modbus reads, writes, assertions, waits, delays, and background polling controls for device commissioning or automated testing.
 _Avoid_: Batch manifest, profile config, test script
 
 **Target Server**:

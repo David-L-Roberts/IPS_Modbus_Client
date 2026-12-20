@@ -9,7 +9,7 @@ Blocked by: 03, 04
 Building on [Research TimescaleDB 2.x, Npgsql 8, and Grafana time-series patterns](03-research-timescaledb-npgsql-grafana-patterns.md) and [Define Tag Mapping CSV schema, addressing, scaling, and validation](04-tag-mapping-csv-and-addressing.md), decide:
 
 - **Session lifecycle**: `SessionId` type/generation, behavior when the same `session_name` is executed multiple times (new `SessionId` sharing `session_name` vs resume vs reject), and Session metadata persisted (timestamps, manifest snapshot/hash, Target Servers, CLI version).
-- **Database connection configuration**: Exact schema/precedence across CLI flags, DB config file, and environment variables (keeping secrets out of `session_manifest.json`).
+- **Database connection configuration**: Exact schema/precedence across CLI flags, DB config file, and environment variables (keeping secrets out of `session_manifest.jsonc`).
 - **TimescaleDB schema & bootstrap**: Exact tables, hypertables, columns, types (preserving precision for `INT64`/`UINT64`, representing `BOOL`, `HEX16`/`HEX32`, bad-quality/comms-loss markers, and optional write-audit records), indexes, and automatic vs explicit schema migration/bootstrap.
 - **Tag history filtering semantics**: Exact behavior of `OnChange`, `EveryPoll`, `None`, `HistoryDeadband` (raw vs scaled, `>=` vs `>`, deadband `0`), `HistoryMinSampleTimeMs`, `HistoryMaxSampleTimeMs`, first-read logging, and state reset on disconnect/reconnect.
 - **Grafana verification queries**: Concrete reference SQL queries for single-session, multi-session, and all-session timeseries and table panels.
@@ -21,15 +21,15 @@ Resolved through grilling rounds 1–2; vocabulary updated in [GLOSSARY.md](../.
 ### 1. Session Lifecycle and Metadata
 - **`SessionId` generation**: Client-generated time-ordered `UUID` (`UUIDv7`) created at Session start before any database round-trip (enabling offline outage buffering to stamp `session_id` immediately).
 - **Repeated `session_name` executions**: Always create a **new** Session with a fresh `session_id` sharing the same `session_name`. Runs are never silently merged or rejected; Grafana filters a single run by `session_id` or compares multiple runs by `session_name`.
-- **Persisted Session metadata (`sessions`)**: `session_id UUID PRIMARY KEY`, `session_name TEXT NOT NULL`, `started_at TIMESTAMPTZ NOT NULL`, `ended_at TIMESTAMPTZ NULL`, `status TEXT NOT NULL` (`'running'`, `'completed'`, `'failed'`), `cli_version TEXT NOT NULL`, `host_name TEXT NOT NULL`, `manifest_sha256 TEXT NOT NULL`, `manifest_json JSONB NOT NULL` (sanitized; never contains DB credentials).
+- **Persisted Session metadata (`sessions`)**: `session_id UUID PRIMARY KEY`, `session_name TEXT NOT NULL`, `started_at TIMESTAMPTZ NOT NULL`, `ended_at TIMESTAMPTZ NULL`, `status TEXT NOT NULL` (`'running'`, `'completed'`, `'failed'`), `cli_version TEXT NOT NULL`, `host_name TEXT NOT NULL`, `manifest_sha256 TEXT NOT NULL` (SHA-256 hex digest of the compact comment-stripped UTF-8 manifest JSON), `manifest_json JSONB NOT NULL` (comment-stripped compact strict RFC 8259 JSON, schema unchanged, comments remain in source file only; sanitized, never contains DB credentials).
 - **Shutdown vs crash state**: Graceful completion or `Ctrl+C`/`SIGTERM` updates `ended_at = now()` and `status = 'completed'` (or `'failed'` on fatal error). Abrupt process termination (`SIGKILL` / power loss) leaves `status = 'running'` and `ended_at IS NULL` (no background heartbeat updater or orphan-session reaper).
 
 ### 2. Database Connection Configuration and Precedence
-Database credentials are strictly excluded from `session_manifest.json`. Configuration resolves across four layers in strict precedence (highest → lowest):
+Database credentials are strictly excluded from `session_manifest.jsonc`. Configuration resolves across four layers in strict precedence (highest → lowest):
 1. **CLI flags**: `--db-connection-string` OR discrete `--db-host`, `--db-port`, `--db-name`, `--db-user`, `--db-password`, `--db-ssl-mode` (plus `--db-config <path>`).
 2. **`IPS_DB_*` environment variables**: `IPS_DB_CONNECTION_STRING` OR `IPS_DB_HOST`, `IPS_DB_PORT`, `IPS_DB_NAME`, `IPS_DB_USER`, `IPS_DB_PASSWORD`, `IPS_DB_SSL_MODE`.
 3. **Standard libpq `PG*` environment variables**: `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `PGSSLMODE`.
-4. **JSON DB config file (`--db-config <path>`)**: Accepts either `connection_string` OR discrete `host`, `port` (default `5432`), `database`, `username`, `password`, `ssl_mode` (default `Prefer`), plus optional `connect_timeout_s`, `command_timeout_s`, and `max_pool_size`.
+4. **JSONC DB config file (`--db-config <path>`)**: Parsed with the shared JSONC `System.Text.Json` options (`//`, `/* */`, trailing commas, `JsonUnmappedMemberHandling.Disallow`; extension-agnostic at runtime). Accepts either `connection_string` OR discrete `host`, `port` (default `5432`), `database`, `username`, `password`, `ssl_mode` (default `Prefer`), plus optional `connect_timeout_s`, `command_timeout_s`, and `max_pool_size`.
 
 **Conflict, security, and no-DB rules**:
 - Within the **same** layer, providing both a connection string and discrete fields fails validation. Across layers, a higher-precedence discrete field overrides the corresponding parameter from a lower-precedence connection string.
