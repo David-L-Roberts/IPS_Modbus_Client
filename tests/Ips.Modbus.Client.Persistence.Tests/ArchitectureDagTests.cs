@@ -24,6 +24,19 @@ public sealed class ArchitectureDagTests
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
         Assert.NotNull(infoVersion);
         Assert.StartsWith("0.1.0+", infoVersion, StringComparison.Ordinal);
+
+        Assembly[] productionAssemblies =
+        [
+            typeof(ProtocolAssemblyMarker).Assembly,
+            typeof(CoreAssemblyMarker).Assembly,
+            typeof(PersistenceAssemblyMarker).Assembly,
+        ];
+        foreach (var assembly in productionAssemblies)
+        {
+            Assert.DoesNotContain(
+                assembly.GetReferencedAssemblies(),
+                static name => name.Name?.StartsWith("OpenTelemetry", StringComparison.OrdinalIgnoreCase) == true);
+        }
     }
 
     private static string[] GetIpsRefs(Assembly assembly) =>

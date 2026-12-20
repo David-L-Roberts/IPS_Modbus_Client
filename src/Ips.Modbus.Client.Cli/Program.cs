@@ -28,7 +28,10 @@ internal static class Program
                 new TcpSocketStreamConnector(),
                 TimeProvider.System,
                 Console.IsOutputRedirected,
-                Environment.GetEnvironmentVariable("NO_COLOR"));
+                Environment.GetEnvironmentVariable("NO_COLOR"),
+                Console.IsErrorRedirected,
+                Environment.GetEnvironmentVariable,
+                AppContext.BaseDirectory);
 
             return await CliApplication.RunAsync(args, Console.Out, Console.Error, runtime, cts.Token)
                 .ConfigureAwait(false);

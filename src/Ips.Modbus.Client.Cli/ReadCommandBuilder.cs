@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.Net;
 using Ips.Modbus.Client.Core;
+using Ips.Modbus.Client.Core.Observability;
 using Ips.Modbus.Protocol;
 
 namespace Ips.Modbus.Client.Cli;
@@ -110,6 +111,17 @@ internal static class ReadCommandBuilder
         {
             var outputWriter = parseResult.InvocationConfiguration.Output;
             var errorWriter = parseResult.InvocationConfiguration.Error;
+            var obsValues = globalOptions.GetObservabilityValues(parseResult);
+
+            if (!ObservabilityHost.TryCreate("read", obsValues, runtime, errorWriter, out var observability, out var obsError))
+            {
+                var redactor = ObservabilityHost.CreateRedactor(runtime, obsValues.RawArgs);
+                errorWriter.WriteLine($"Error: {redactor.Redact(obsError)}");
+                errorWriter.Flush();
+                return ExitCodes.ValidationError;
+            }
+
+            await using var obs = observability!;
 
             if (!TryBuildRequest(
                 parseResult,
@@ -132,17 +144,15 @@ internal static class ReadCommandBuilder
                 scaleOffsetOption,
                 out var request,
                 out var format,
-                out var verbose,
-                out var hexDump,
                 out var noColor,
                 out var validationError))
             {
-                errorWriter.WriteLine($"Error: {validationError}");
+                var redactedError = obs.Redactor.Redact(validationError);
+                IpsLogMessages.CliValidationFailed(obs.CommandLogger, redactedError);
+                errorWriter.WriteLine($"Error: {redactedError}");
                 errorWriter.Flush();
                 return ExitCodes.ValidationError;
             }
-
-            IModbusDiagnosticsSink sink = BuildDiagnosticsSink(errorWriter, verbose, hexDump);
 
             RawReadResult result;
             try
@@ -151,7 +161,7 @@ internal static class ReadCommandBuilder
                     request!,
                     runtime.Connector,
                     runtime.TimeProvider,
-                    sink,
+                    obs.DiagnosticsSink,
                     ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -161,39 +171,18 @@ internal static class ReadCommandBuilder
 
             if (!result.IsSuccess)
             {
-                errorWriter.WriteLine($"Error: {result.ErrorMessage ?? result.OutcomeKind.ToString()}");
+                var redactedError = obs.Redactor.Redact(result.ErrorMessage ?? result.OutcomeKind.ToString());
+                errorWriter.WriteLine($"Error: {redactedError}");
                 errorWriter.Flush();
                 return MapFailureExitCode(result.OutcomeKind);
             }
 
-            var stripAnsi = runtime.IsOutputRedirected || noColor || !string.IsNullOrEmpty(runtime.NoColorEnv);
+            var stripAnsi = runtime.IsOutputRedirected || noColor || !string.IsNullOrEmpty(runtime.GetNoColorValue());
             WriteOutput(outputWriter, result, format, stripAnsi);
             return ExitCodes.Success;
         });
 
         return command;
-    }
-
-    private static IModbusDiagnosticsSink BuildDiagnosticsSink(TextWriter errorWriter, bool verbose, bool hexDump)
-    {
-        if (verbose && hexDump)
-        {
-            return new CompositeDiagnosticsSink(
-                new VerboseDiagnosticsSink(errorWriter),
-                new HexDumpDiagnosticsSink(errorWriter));
-        }
-
-        if (verbose)
-        {
-            return new VerboseDiagnosticsSink(errorWriter);
-        }
-
-        if (hexDump)
-        {
-            return new HexDumpDiagnosticsSink(errorWriter);
-        }
-
-        return NullModbusDiagnosticsSink.Instance;
     }
 
     private static void WriteOutput(TextWriter outputWriter, RawReadResult result, OutputFormat format, bool stripAnsi)
@@ -245,15 +234,11 @@ internal static class ReadCommandBuilder
         Option<string> scaleOffsetOption,
         out RawReadRequest? request,
         out OutputFormat format,
-        out bool verbose,
-        out bool hexDump,
         out bool noColor,
         out string? error)
     {
         request = null;
         format = OutputFormat.Table;
-        verbose = parseResult.GetValue(globalOptions.Verbose);
-        hexDump = parseResult.GetValue(globalOptions.HexDump);
         noColor = parseResult.GetValue(globalOptions.NoColor);
 
         var formatText = parseResult.GetValue(globalOptions.Format);

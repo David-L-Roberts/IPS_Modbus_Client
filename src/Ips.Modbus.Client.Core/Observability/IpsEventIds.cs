@@ -1,0 +1,40 @@
+using Microsoft.Extensions.Logging;
+
+namespace Ips.Modbus.Client.Core.Observability;
+
+/// <summary>
+/// Stable <see cref="EventId"/> ranges for structured <c>[LoggerMessage]</c> events (spec §10.3):
+/// 1000–1999 CLI/Config/Session,
+/// 2000–2999 Modbus Transport/Connection/Polling,
+/// 3000–3999 Writes/Verify/Safety,
+/// 4000–4999 Database/Outage Spool/Replay,
+/// 5000–5999 Logging/Diagnostics.
+/// </summary>
+public static class IpsEventIds
+{
+    // 1000–1999: CLI / Config / Session
+    public static readonly EventId CliValidationFailed = new(1001, nameof(CliValidationFailed));
+    public static readonly EventId CliUnexpectedError = new(1002, nameof(CliUnexpectedError));
+    public static readonly EventId SessionStarted = new(1100, nameof(SessionStarted));
+    public static readonly EventId SessionStopped = new(1101, nameof(SessionStopped));
+
+    // 2000–2999: Modbus Transport / Connection / Polling
+    public static readonly EventId ModbusTransactionCompleted = new(2000, nameof(ModbusTransactionCompleted));
+    public static readonly EventId ModbusTransactionFailed = new(2001, nameof(ModbusTransactionFailed));
+    public static readonly EventId ModbusConnectionChanged = new(2100, nameof(ModbusConnectionChanged));
+    public static readonly EventId ModbusPollFallback = new(2200, nameof(ModbusPollFallback));
+
+    // 3000–3999: Writes / Verify / Safety
+    public static readonly EventId WriteExecuted = new(3000, nameof(WriteExecuted));
+    public static readonly EventId WriteBlocked = new(3001, nameof(WriteBlocked));
+
+    // 4000–4999: DB / Outage Spool / Replay
+    public static readonly EventId DbStateChanged = new(4000, nameof(DbStateChanged));
+    public static readonly EventId DbSpoolReplay = new(4100, nameof(DbSpoolReplay));
+
+    // 5000–5999: Logging / Diagnostics
+    public static readonly EventId FileLoggingStarted = new(5000, nameof(FileLoggingStarted));
+    public static readonly EventId FileLoggingDisabled = new(5001, nameof(FileLoggingDisabled));
+    public static readonly EventId LogEntriesDropped = new(5002, nameof(LogEntriesDropped));
+    public static readonly EventId HexDumpMirrored = new(5010, nameof(HexDumpMirrored));
+}
