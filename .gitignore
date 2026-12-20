@@ -86,3 +86,4 @@ Thumbs.db
 docs/refs/*
 !docs/refs/projectInitDef/
 manifest.generation/
+docs/refs/ideas/*
