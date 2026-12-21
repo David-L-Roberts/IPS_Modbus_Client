@@ -206,6 +206,7 @@ public static class CliApplication
         root.Subcommands.Add(ReadCommandBuilder.Build(globalOptions, runtime));
         root.Subcommands.Add(WriteCommandBuilder.Build(globalOptions, runtime));
         root.Subcommands.Add(ValidateCommandBuilder.Build(globalOptions, runtime));
+        root.Subcommands.Add(BenchCommandBuilder.Build(globalOptions, runtime));
         return root;
     }
 
