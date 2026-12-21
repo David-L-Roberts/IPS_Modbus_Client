@@ -44,12 +44,12 @@ public static class RawReadService
                     SessionId: null,
                     request.ConnectionOptions.TargetDisplay,
                     request.UnitId,
-                    Tag: null,
+                    request.Tag,
                     itemAddress.ToString(),
                     ToCanonicalDataTypeToken(request.DataType),
                     RegisterWireCodec.FormatCoilRawHex(bits[i]),
                     ModbusValueDecoder.DecodeBit(bits[i]),
-                    Units: null,
+                    request.Units,
                     SampleQuality.Good,
                     QualityDetail: null);
             }
@@ -95,12 +95,12 @@ public static class RawReadService
                 SessionId: null,
                 request.ConnectionOptions.TargetDisplay,
                 request.UnitId,
-                Tag: null,
+                request.Tag,
                 itemAddress.ToString(),
                 ToCanonicalDataTypeToken(request.DataType),
                 RegisterWireCodec.FormatRawHex(slice),
                 decoded,
-                Units: null,
+                request.Units,
                 SampleQuality.Good,
                 QualityDetail: null);
         }

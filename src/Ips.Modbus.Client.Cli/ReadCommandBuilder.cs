@@ -12,10 +12,21 @@ internal static class ReadCommandBuilder
 {
     public static Command Build(GlobalCliOptions globalOptions, CliRuntimeContext runtime)
     {
-        var hostOption = new Option<string>("--host")
+        var manifestOption = new Option<string?>("--manifest")
         {
-            Description = "Target Modbus TCP server IP address or DNS hostname.",
-            Required = true,
+            Description = "Path to a JSONC Session Manifest for Tag-aware read (paired with --tag).",
+        };
+        var tagsOption = new Option<string?>("--tags")
+        {
+            Description = "Path to a standalone Tag Mapping CSV for Tag-aware read (paired with --host and --tag).",
+        };
+        var tagOption = new Option<string?>("--tag")
+        {
+            Description = "Tag Name (with --manifest) or Base Tag Name (with --tags) to read.",
+        };
+        var hostOption = new Option<string?>("--host")
+        {
+            Description = "Target Modbus TCP server IP address or DNS hostname (required unless --manifest is specified).",
         };
         var portOption = new Option<int>("--port")
         {
@@ -86,8 +97,11 @@ internal static class ReadCommandBuilder
             DefaultValueFactory = static _ => "0.0",
         };
 
-        var command = new Command("read", "Execute a one-shot raw Modbus TCP read.")
+        var command = new Command("read", "Execute a one-shot raw or Tag-aware Modbus TCP read.")
         {
+            manifestOption,
+            tagsOption,
+            tagOption,
             hostOption,
             portOption,
             unitIdOption,
@@ -125,6 +139,9 @@ internal static class ReadCommandBuilder
             if (!TryBuildRequest(
                 parseResult,
                 globalOptions,
+                manifestOption,
+                tagsOption,
+                tagOption,
                 hostOption,
                 portOption,
                 unitIdOption,
@@ -208,7 +225,10 @@ internal static class ReadCommandBuilder
     private static bool TryBuildRequest(
         ParseResult parseResult,
         GlobalCliOptions globalOptions,
-        Option<string> hostOption,
+        Option<string?> manifestOption,
+        Option<string?> tagsOption,
+        Option<string?> tagOption,
+        Option<string?> hostOption,
         Option<int> portOption,
         Option<int> unitIdOption,
         Option<int> timeoutMsOption,
@@ -237,6 +257,74 @@ internal static class ReadCommandBuilder
         if (!CliParsingHelpers.TryParseOutputFormat(formatText, out format))
         {
             error = $"Invalid --format '{formatText}'. Expected table, json, ndjson, or csv.";
+            return false;
+        }
+
+        var hasManifestOrTags = !string.IsNullOrWhiteSpace(parseResult.GetValue(manifestOption))
+            || !string.IsNullOrWhiteSpace(parseResult.GetValue(tagsOption));
+        if (hasManifestOrTags)
+        {
+            Option[] rawOptions =
+            [
+                fcOption,
+                addrOption,
+                addressOption,
+                countOption,
+                typeOption,
+                endianOption,
+                scaleMultOption,
+                scaleOffsetOption,
+            ];
+
+            if (!CliParsingHelpers.TryResolveTagFromManifestOrCsv(
+                parseResult,
+                manifestOption,
+                tagsOption,
+                tagOption,
+                hostOption,
+                portOption,
+                unitIdOption,
+                timeoutMsOption,
+                connectTimeoutMsOption,
+                clientIpOption,
+                clientPortOption,
+                interFrameDelayMsOption,
+                rawOptions,
+                out var resolvedTag,
+                out error))
+            {
+                return false;
+            }
+
+            var target = resolvedTag!;
+            if (target.Tag.Access == TagAccess.Wo)
+            {
+                error = $"Tag '{target.TagName}' has Access=WO (write-only) and cannot be read.";
+                return false;
+            }
+
+            var tagIsBit = target.Tag.Address.Area is ModbusArea.Coil or ModbusArea.DiscreteInput
+                || target.Tag.Address.BitIndex is not null;
+            var tagQuantity = tagIsBit ? (ushort)1 : RegisterWireCodec.GetRegisterWidth(target.Tag.DataType);
+
+            request = new RawReadRequest(
+                target.ConnectionOptions,
+                target.UnitId,
+                target.Tag.Address,
+                tagQuantity,
+                target.Tag.DataType,
+                target.Tag.Endianness,
+                target.Tag.Scale,
+                target.Timeout,
+                target.TagName,
+                target.Tag.Units);
+            error = null;
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(parseResult.GetValue(tagOption)))
+        {
+            error = "--tag requires either --manifest <path> or --tags <csv-path>.";
             return false;
         }
 

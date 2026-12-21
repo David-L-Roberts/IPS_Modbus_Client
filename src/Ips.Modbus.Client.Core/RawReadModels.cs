@@ -13,7 +13,9 @@ public sealed record RawReadRequest(
     TagDataType DataType,
     RegisterEndianness Endianness,
     LinearScale Scale,
-    TimeSpan Timeout);
+    TimeSpan Timeout,
+    string? Tag = null,
+    string? Units = null);
 
 /// <summary>
 /// Single decoded element from a read operation, aligned with the canonical sample record schema.

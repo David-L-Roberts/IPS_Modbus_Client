@@ -1,14 +1,180 @@
+using System.CommandLine;
+using System.Globalization;
 using System.Net;
 using Ips.Modbus.Client.Core;
+using Ips.Modbus.Client.Core.Configuration;
 using Ips.Modbus.Protocol;
 
 namespace Ips.Modbus.Client.Cli;
 
 /// <summary>
-/// Shared CLI option parsing, exit-code mapping, and RFC 4180 CSV escaping helpers.
+/// Resolved Tag target metadata shared by Tag-aware <c>read</c> and <c>write</c> commands.
+/// </summary>
+internal sealed record ResolvedTagTarget(
+    TcpConnectionOptions ConnectionOptions,
+    byte UnitId,
+    TimeSpan Timeout,
+    string TagName,
+    TagDefinition Tag,
+    bool ServerReadOnly,
+    bool ServerForceMultipleWrites);
+
+/// <summary>
+/// Shared CLI option parsing, Tag resolution, exit-code mapping, and RFC 4180 CSV escaping helpers.
 /// </summary>
 internal static class CliParsingHelpers
 {
+    public static bool IsExplicitlySet(ParseResult parseResult, Option option) =>
+        parseResult.GetResult(option) is { Implicit: false };
+
+    public static bool TryResolveTagFromManifestOrCsv(
+        ParseResult parseResult,
+        Option<string?> manifestOption,
+        Option<string?> tagsOption,
+        Option<string?> tagOption,
+        Option<string?> hostOption,
+        Option<int> portOption,
+        Option<int> unitIdOption,
+        Option<int> timeoutMsOption,
+        Option<int> connectTimeoutMsOption,
+        Option<string?> clientIpOption,
+        Option<int?> clientPortOption,
+        Option<int> interFrameDelayMsOption,
+        IReadOnlyList<Option> rawAddressingOptions,
+        out ResolvedTagTarget? resolved,
+        out string? error)
+    {
+        resolved = null;
+        var manifestPath = parseResult.GetValue(manifestOption);
+        var tagsPath = parseResult.GetValue(tagsOption);
+        var tagName = parseResult.GetValue(tagOption);
+
+        var hasManifest = !string.IsNullOrWhiteSpace(manifestPath);
+        var hasTags = !string.IsNullOrWhiteSpace(tagsPath);
+
+        if (hasManifest && hasTags)
+        {
+            error = "Specify either --manifest OR --tags, not both.";
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(tagName))
+        {
+            error = "Tag mode (--manifest or --tags) requires --tag <TagName>.";
+            return false;
+        }
+
+        foreach (var rawOpt in rawAddressingOptions)
+        {
+            if (IsExplicitlySet(parseResult, rawOpt))
+            {
+                error = $"Option '{rawOpt.Name}' cannot be combined with --manifest or --tags.";
+                return false;
+            }
+        }
+
+        if (hasManifest)
+        {
+            Option[] connectionOptionsToReject =
+            [
+                hostOption,
+                portOption,
+                unitIdOption,
+                timeoutMsOption,
+                connectTimeoutMsOption,
+                clientIpOption,
+                clientPortOption,
+                interFrameDelayMsOption,
+            ];
+            foreach (var connOpt in connectionOptionsToReject)
+            {
+                if (IsExplicitlySet(parseResult, connOpt))
+                {
+                    error = $"Option '{connOpt.Name}' cannot be combined with --manifest (connection settings come from the Session Manifest).";
+                    return false;
+                }
+            }
+
+            var manifestResult = SessionManifestLoader.LoadFromFile(manifestPath!.Trim());
+            if (!manifestResult.IsValid)
+            {
+                error = FormatValidationErrors(manifestResult.Errors);
+                return false;
+            }
+
+            if (!manifestResult.Manifest!.TryFindTag(tagName, out var foundTag) || foundTag is null)
+            {
+                error = $"Tag '{tagName.Trim()}' was not found in enabled Target Servers of '{manifestResult.ManifestPath}'.";
+                return false;
+            }
+
+            var server = foundTag.TargetServer;
+            resolved = new ResolvedTagTarget(
+                server.ToTcpConnectionOptions(),
+                server.UnitId,
+                TimeSpan.FromMilliseconds(server.PollTimeoutMs),
+                foundTag.TagName,
+                foundTag.Definition,
+                server.ReadOnly,
+                server.ForceMultipleWrites);
+            error = null;
+            return true;
+        }
+
+        if (!TryBuildConnectionOptions(
+            parseResult.GetValue(hostOption),
+            parseResult.GetValue(portOption),
+            parseResult.GetValue(unitIdOption),
+            parseResult.GetValue(timeoutMsOption),
+            parseResult.GetValue(connectTimeoutMsOption),
+            parseResult.GetValue(interFrameDelayMsOption),
+            parseResult.GetValue(clientIpOption),
+            parseResult.GetValue(clientPortOption),
+            out var connectionOptions,
+            out var unitId,
+            out var timeout,
+            out error))
+        {
+            return false;
+        }
+
+        var csvResult = TagMappingCsvParser.LoadFromFile(tagsPath!.Trim(), ProtocolKind.ModbusTcp);
+        if (!csvResult.IsValid)
+        {
+            error = FormatValidationErrors(csvResult.Errors);
+            return false;
+        }
+
+        var trimmedTag = tagName.Trim();
+        var match = csvResult.Tags.FirstOrDefault(
+            t => string.Equals(t.BaseTagName, trimmedTag, StringComparison.OrdinalIgnoreCase));
+        if (match is null)
+        {
+            error = $"ModbusTCP Tag '{trimmedTag}' was not found in '{csvResult.SourceFile}'.";
+            return false;
+        }
+
+        resolved = new ResolvedTagTarget(
+            connectionOptions!,
+            unitId,
+            timeout,
+            match.BaseTagName,
+            match,
+            ServerReadOnly: false,
+            ServerForceMultipleWrites: false);
+        error = null;
+        return true;
+    }
+
+    public static string FormatValidationErrors(IReadOnlyList<ValidationError> errors) =>
+        string.Join(
+            "; ",
+            errors.Select(static e =>
+            {
+                var linePart = e.Line is { } line ? $":{line.ToString(CultureInfo.InvariantCulture)}" : string.Empty;
+                var colPart = !string.IsNullOrEmpty(e.Column) ? $" [{e.Column}]" : string.Empty;
+                return $"{e.File}{linePart}{colPart}: {e.Message}";
+            }));
     public static bool TryBuildConnectionOptions(
         string? host,
         int port,
@@ -102,38 +268,11 @@ internal static class CliParsingHelpers
         return Enum.IsDefined(format);
     }
 
-    public static bool TryParseDataType(string text, out TagDataType dataType)
-    {
-        dataType = text.Trim().ToUpperInvariant() switch
-        {
-            "BOOL" => TagDataType.Bool,
-            "INT16" => TagDataType.Int16,
-            "UINT16" => TagDataType.UInt16,
-            "INT32" => TagDataType.Int32,
-            "UINT32" => TagDataType.UInt32,
-            "INT64" => TagDataType.Int64,
-            "UINT64" => TagDataType.UInt64,
-            "FLOAT32" => TagDataType.Float32,
-            "FLOAT64" => TagDataType.Float64,
-            "HEX16" => TagDataType.Hex16,
-            "HEX32" => TagDataType.Hex32,
-            _ => (TagDataType)(-1),
-        };
-        return Enum.IsDefined(dataType);
-    }
+    public static bool TryParseDataType(string text, out TagDataType dataType) =>
+        ConfigurationParsingHelpers.TryParseDataType(text, out dataType);
 
-    public static bool TryParseEndianness(string? text, out RegisterEndianness endianness)
-    {
-        endianness = text?.Trim().ToUpperInvariant() switch
-        {
-            "ABCD" => RegisterEndianness.Abcd,
-            "CDAB" => RegisterEndianness.Cdab,
-            "BADC" => RegisterEndianness.Badc,
-            "DCBA" => RegisterEndianness.Dcba,
-            _ => (RegisterEndianness)(-1),
-        };
-        return Enum.IsDefined(endianness);
-    }
+    public static bool TryParseEndianness(string? text, out RegisterEndianness endianness) =>
+        ConfigurationParsingHelpers.TryParseEndianness(text, out endianness);
 
     public static int MapFailureExitCode(ModbusOutcomeKind kind) => kind switch
     {

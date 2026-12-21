@@ -155,7 +155,13 @@ public static class TableWriteOutputWriter
             Border = stripAnsi ? TableBorder.Ascii : TableBorder.Rounded,
         };
 
+        var showTag = result.Tag is not null;
         table.AddColumn("Target");
+        if (showTag)
+        {
+            table.AddColumn("Tag");
+        }
+
         table.AddColumn("Address");
         table.AddColumn("FC");
         table.AddColumn("Requested");
@@ -176,15 +182,31 @@ public static class TableWriteOutputWriter
             : result.ReadBackRawHex ?? "-";
         var outcomeText = result.Succeeded ? "OK" : $"FAILED: {result.ErrorMessage}";
 
-        table.AddRow(
-            Markup.Escape(result.Target),
-            Markup.Escape(result.Address),
-            Markup.Escape($"0x{(byte)result.FunctionCode:X2}"),
-            Markup.Escape(requestedText),
-            Markup.Escape(result.RawHex),
-            Markup.Escape(verifiedText),
-            Markup.Escape(readBackText),
-            Markup.Escape(outcomeText));
+        if (showTag)
+        {
+            table.AddRow(
+                Markup.Escape(result.Target),
+                Markup.Escape(result.Tag!),
+                Markup.Escape(result.Address),
+                Markup.Escape($"0x{(byte)result.FunctionCode:X2}"),
+                Markup.Escape(requestedText),
+                Markup.Escape(result.RawHex),
+                Markup.Escape(verifiedText),
+                Markup.Escape(readBackText),
+                Markup.Escape(outcomeText));
+        }
+        else
+        {
+            table.AddRow(
+                Markup.Escape(result.Target),
+                Markup.Escape(result.Address),
+                Markup.Escape($"0x{(byte)result.FunctionCode:X2}"),
+                Markup.Escape(requestedText),
+                Markup.Escape(result.RawHex),
+                Markup.Escape(verifiedText),
+                Markup.Escape(readBackText),
+                Markup.Escape(outcomeText));
+        }
 
         console.Write(table);
         outputWriter.Flush();

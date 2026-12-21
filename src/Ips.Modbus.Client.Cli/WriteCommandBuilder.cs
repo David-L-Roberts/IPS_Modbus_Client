@@ -15,10 +15,21 @@ internal static class WriteCommandBuilder
 {
     public static Command Build(GlobalCliOptions globalOptions, CliRuntimeContext runtime)
     {
-        var hostOption = new Option<string>("--host")
+        var manifestOption = new Option<string?>("--manifest")
         {
-            Description = "Target Modbus TCP server IP address or DNS hostname.",
-            Required = true,
+            Description = "Path to a JSONC Session Manifest for Tag-aware write (paired with --tag).",
+        };
+        var tagsOption = new Option<string?>("--tags")
+        {
+            Description = "Path to a standalone Tag Mapping CSV for Tag-aware write (paired with --host and --tag).",
+        };
+        var tagOption = new Option<string?>("--tag")
+        {
+            Description = "Tag Name (with --manifest) or Base Tag Name (with --tags) to write.",
+        };
+        var hostOption = new Option<string?>("--host")
+        {
+            Description = "Target Modbus TCP server IP address or DNS hostname (required unless --manifest is specified).",
         };
         var portOption = new Option<int>("--port")
         {
@@ -125,8 +136,11 @@ internal static class WriteCommandBuilder
             Description = "Skip the interactive [y/N] confirmation prompt on stderr for this write invocation.",
         };
 
-        var command = new Command("write", "Execute a one-shot raw Modbus TCP write with safety guardrails and optional --verify.")
+        var command = new Command("write", "Execute a one-shot raw or Tag-aware Modbus TCP write with safety guardrails and optional --verify.")
         {
+            manifestOption,
+            tagsOption,
+            tagOption,
             hostOption,
             portOption,
             unitIdOption,
@@ -169,8 +183,16 @@ internal static class WriteCommandBuilder
 
             await using var obs = observability!;
 
-            var targetPreview = FormatTargetPreview(parseResult.GetValue(hostOption), parseResult.GetValue(portOption));
-            var addressPreview = parseResult.GetValue(addressOption) ?? (parseResult.GetValue(addrOption) is { } rawAddr ? rawAddr.ToString(CultureInfo.InvariantCulture) : "<unset>");
+            var rawHostPreview = parseResult.GetValue(hostOption);
+            var manifestPreview = parseResult.GetValue(manifestOption);
+            var targetPreview = !string.IsNullOrWhiteSpace(rawHostPreview)
+                ? FormatTargetPreview(rawHostPreview, parseResult.GetValue(portOption))
+                : !string.IsNullOrWhiteSpace(manifestPreview)
+                    ? $"manifest:{manifestPreview.Trim()}"
+                    : FormatTargetPreview(rawHostPreview, parseResult.GetValue(portOption));
+            var addressPreview = parseResult.GetValue(addressOption)
+                ?? parseResult.GetValue(tagOption)
+                ?? (parseResult.GetValue(addrOption) is { } rawAddr ? rawAddr.ToString(CultureInfo.InvariantCulture) : "<unset>");
             var fcPreview = parseResult.GetValue(fcOption) is { } rawFc
                 ? $"0x{rawFc.ToString("X2", CultureInfo.InvariantCulture)}"
                 : "<auto>";
@@ -189,6 +211,9 @@ internal static class WriteCommandBuilder
             if (!TryBuildRequest(
                 parseResult,
                 globalOptions,
+                manifestOption,
+                tagsOption,
+                tagOption,
                 hostOption,
                 portOption,
                 unitIdOption,
@@ -317,6 +342,11 @@ internal static class WriteCommandBuilder
             && !request.Scale.IsIdentity;
 
         errorWriter.WriteLine($"Target:    {request.ConnectionOptions.TargetDisplay} (Unit ID {request.UnitId.ToString(CultureInfo.InvariantCulture)})");
+        if (request.Tag is not null)
+        {
+            errorWriter.WriteLine($"Tag:       {request.Tag}");
+        }
+
         errorWriter.WriteLine($"Address:   {request.Address} (FC {fcText})");
         if (request.RequestedMaskText is not null)
         {
@@ -325,7 +355,8 @@ internal static class WriteCommandBuilder
         else if (request.RequestedValues is { Count: > 0 })
         {
             var valueLabel = isScaled ? "Value (eng)" : "Value";
-            errorWriter.WriteLine($"{valueLabel,-10} {CliOutputFormatting.FormatValueList(request.RequestedValues)}");
+            var unitSuffix = !request.RawBypass && !string.IsNullOrEmpty(request.Units) ? $" {request.Units}" : string.Empty;
+            errorWriter.WriteLine($"{valueLabel,-10} {CliOutputFormatting.FormatValueList(request.RequestedValues)}{unitSuffix}");
         }
 
         errorWriter.WriteLine($"Raw Hex:   {request.RawHex}");
@@ -355,7 +386,10 @@ internal static class WriteCommandBuilder
     private static bool TryBuildRequest(
         ParseResult parseResult,
         GlobalCliOptions globalOptions,
-        Option<string> hostOption,
+        Option<string?> manifestOption,
+        Option<string?> tagsOption,
+        Option<string?> tagOption,
+        Option<string?> hostOption,
         Option<int> portOption,
         Option<int> unitIdOption,
         Option<int> timeoutMsOption,
@@ -388,6 +422,51 @@ internal static class WriteCommandBuilder
         format = OutputFormat.Table;
         noColor = parseResult.GetValue(globalOptions.NoColor);
         isPolicyBlock = false;
+
+        var hasManifestOrTags = !string.IsNullOrWhiteSpace(parseResult.GetValue(manifestOption))
+            || !string.IsNullOrWhiteSpace(parseResult.GetValue(tagsOption));
+        if (hasManifestOrTags)
+        {
+            return TryBuildTagWriteRequest(
+                parseResult,
+                globalOptions,
+                manifestOption,
+                tagsOption,
+                tagOption,
+                hostOption,
+                portOption,
+                unitIdOption,
+                timeoutMsOption,
+                connectTimeoutMsOption,
+                clientIpOption,
+                clientPortOption,
+                interFrameDelayMsOption,
+                fcOption,
+                addrOption,
+                addressOption,
+                valueOption,
+                andMaskOption,
+                orMaskOption,
+                typeOption,
+                endianOption,
+                scaleMultOption,
+                scaleOffsetOption,
+                rawOption,
+                forceMultipleWritesOption,
+                verifyOption,
+                verifyDelayMsOption,
+                verifyRetriesOption,
+                out request,
+                out format,
+                out isPolicyBlock,
+                out error);
+        }
+
+        if (!string.IsNullOrWhiteSpace(parseResult.GetValue(tagOption)))
+        {
+            error = "--tag requires either --manifest <path> or --tags <csv-path>.";
+            return false;
+        }
 
         var addressText = parseResult.GetValue(addressOption);
         var fcValue = parseResult.GetValue(fcOption);
@@ -780,6 +859,265 @@ internal static class WriteCommandBuilder
             RequestedValues: requestedValues,
             RequestedMaskText: null,
             RawHex: RegisterWireCodec.FormatRawHex(allRegisters));
+        error = null;
+        return true;
+    }
+
+    private static bool TryBuildTagWriteRequest(
+        ParseResult parseResult,
+        GlobalCliOptions globalOptions,
+        Option<string?> manifestOption,
+        Option<string?> tagsOption,
+        Option<string?> tagOption,
+        Option<string?> hostOption,
+        Option<int> portOption,
+        Option<int> unitIdOption,
+        Option<int> timeoutMsOption,
+        Option<int> connectTimeoutMsOption,
+        Option<string?> clientIpOption,
+        Option<int?> clientPortOption,
+        Option<int> interFrameDelayMsOption,
+        Option<int?> fcOption,
+        Option<int?> addrOption,
+        Option<string?> addressOption,
+        Option<string[]> valueOption,
+        Option<string?> andMaskOption,
+        Option<string?> orMaskOption,
+        Option<string?> typeOption,
+        Option<string> endianOption,
+        Option<string> scaleMultOption,
+        Option<string> scaleOffsetOption,
+        Option<bool> rawOption,
+        Option<bool> forceMultipleWritesOption,
+        Option<bool> verifyOption,
+        Option<int> verifyDelayMsOption,
+        Option<int> verifyRetriesOption,
+        out RawWriteRequest? request,
+        out OutputFormat format,
+        out bool isPolicyBlock,
+        out string? error)
+    {
+        request = null;
+        format = OutputFormat.Table;
+        isPolicyBlock = false;
+
+        Option[] rawOptions =
+        [
+            fcOption,
+            addrOption,
+            addressOption,
+            andMaskOption,
+            orMaskOption,
+            typeOption,
+            endianOption,
+            scaleMultOption,
+            scaleOffsetOption,
+        ];
+
+        if (!CliParsingHelpers.TryResolveTagFromManifestOrCsv(
+            parseResult,
+            manifestOption,
+            tagsOption,
+            tagOption,
+            hostOption,
+            portOption,
+            unitIdOption,
+            timeoutMsOption,
+            connectTimeoutMsOption,
+            clientIpOption,
+            clientPortOption,
+            interFrameDelayMsOption,
+            rawOptions,
+            out var resolved,
+            out error))
+        {
+            return false;
+        }
+
+        var target = resolved!;
+        var tag = target.Tag;
+
+        // Pre-flight step 2: Target Server read_only: true blocks all writes.
+        if (target.ServerReadOnly)
+        {
+            isPolicyBlock = true;
+            error = $"Write blocked: Target Server for Tag '{target.TagName}' is configured with read_only: true.";
+            return false;
+        }
+
+        // Pre-flight step 3: CSV Access = RO or inherently read-only area (IR/DI).
+        if (tag.Access == TagAccess.Ro || tag.Address.Area is ModbusArea.InputRegister or ModbusArea.DiscreteInput)
+        {
+            isPolicyBlock = true;
+            error = $"Write blocked: Tag '{target.TagName}' ({tag.Address}) is read-only (Access={tag.Access.ToString().ToUpperInvariant()}).";
+            return false;
+        }
+
+        // Pre-flight step 4: Format, verify, WO+verify, and value/scaling validation.
+        var formatText = parseResult.GetValue(globalOptions.Format);
+        if (!CliParsingHelpers.TryParseOutputFormat(formatText, out format))
+        {
+            error = $"Invalid --format '{formatText}'. Expected table, json, ndjson, or csv.";
+            return false;
+        }
+
+        var verify = parseResult.GetValue(verifyOption);
+        var verifyDelayMs = parseResult.GetValue(verifyDelayMsOption);
+        var verifyRetries = parseResult.GetValue(verifyRetriesOption);
+        if (verifyDelayMs < 0)
+        {
+            error = $"--verify-delay-ms {verifyDelayMs} must be >= 0.";
+            return false;
+        }
+
+        if (verifyRetries < 0)
+        {
+            error = $"--verify-retries {verifyRetries} must be >= 0.";
+            return false;
+        }
+
+        if (tag.Access == TagAccess.Wo && verify)
+        {
+            isPolicyBlock = true;
+            error = $"Cannot use --verify on write-only Tag '{target.TagName}' (Access=WO).";
+            return false;
+        }
+
+        var values = parseResult.GetValue(valueOption) ?? [];
+        if (values.Length != 1)
+        {
+            error = $"Tag write '{target.TagName}' requires exactly one --value (got {values.Length}).";
+            return false;
+        }
+
+        var rawBypass = parseResult.GetValue(rawOption);
+        var forceMultipleWrites = target.ServerForceMultipleWrites || parseResult.GetValue(forceMultipleWritesOption);
+
+        if (tag.Address.BitIndex is { } bitIndex)
+        {
+            if (!ModbusValueEncoder.TryEncodeBool(values[0], out var bitValue, out error))
+            {
+                return false;
+            }
+
+            var (andMask, orMask) = RegisterWireCodec.ComputeBitWriteMasks(bitIndex, bitValue);
+            request = new RawWriteRequest(
+                target.ConnectionOptions,
+                target.UnitId,
+                tag.Address,
+                RawWriteOperationKind.RegisterBit,
+                ModbusFunctionCode.MaskWriteRegister,
+                ModbusFunctionCode.MaskWriteRegister,
+                TagDataType.Bool,
+                tag.Endianness,
+                LinearScale.Identity,
+                rawBypass,
+                forceMultipleWrites,
+                ReadOnly: false,
+                target.Timeout,
+                verify,
+                TimeSpan.FromMilliseconds(verifyDelayMs),
+                verifyRetries,
+                Coils: null,
+                Registers: null,
+                AndMask: andMask,
+                OrMask: orMask,
+                RequestedValues: [DecodedModbusValue.FromBool(bitValue)],
+                RequestedMaskText: null,
+                RawHex: RegisterWireCodec.FormatMaskWriteRawHex(andMask, orMask),
+                Tag: target.TagName,
+                Units: tag.Units);
+            error = null;
+            return true;
+        }
+
+        if (tag.Address.Area == ModbusArea.Coil)
+        {
+            if (!ModbusValueEncoder.TryEncodeBool(values[0], out var coilValue, out error))
+            {
+                return false;
+            }
+
+            var effectiveCoilFc = forceMultipleWrites
+                ? ModbusFunctionCode.WriteMultipleCoils
+                : ModbusFunctionCode.WriteSingleCoil;
+            var rawHex = effectiveCoilFc == ModbusFunctionCode.WriteSingleCoil
+                ? RegisterWireCodec.FormatWriteSingleCoilRawHex(coilValue)
+                : RegisterWireCodec.FormatWriteMultipleCoilsRawHex([coilValue]);
+
+            request = new RawWriteRequest(
+                target.ConnectionOptions,
+                target.UnitId,
+                tag.Address,
+                RawWriteOperationKind.Coil,
+                ExplicitFunctionCode: null,
+                effectiveCoilFc,
+                TagDataType.Bool,
+                RegisterEndianness.Abcd,
+                LinearScale.Identity,
+                rawBypass,
+                forceMultipleWrites,
+                ReadOnly: false,
+                target.Timeout,
+                verify,
+                TimeSpan.FromMilliseconds(verifyDelayMs),
+                verifyRetries,
+                Coils: [coilValue],
+                Registers: null,
+                AndMask: null,
+                OrMask: null,
+                RequestedValues: [DecodedModbusValue.FromBool(coilValue)],
+                RequestedMaskText: null,
+                RawHex: rawHex,
+                Tag: target.TagName,
+                Units: tag.Units);
+            error = null;
+            return true;
+        }
+
+        if (!ModbusValueEncoder.TryEncodeRegisterValue(
+            values[0],
+            tag.DataType,
+            tag.Endianness,
+            tag.Scale,
+            rawBypass,
+            out var registers,
+            out var requestedValue,
+            out error))
+        {
+            return false;
+        }
+
+        var effectiveRegFc = registers.Length > 1 || forceMultipleWrites
+            ? ModbusFunctionCode.WriteMultipleRegisters
+            : ModbusFunctionCode.WriteSingleRegister;
+
+        request = new RawWriteRequest(
+            target.ConnectionOptions,
+            target.UnitId,
+            tag.Address,
+            RawWriteOperationKind.Register,
+            ExplicitFunctionCode: null,
+            effectiveRegFc,
+            tag.DataType,
+            tag.Endianness,
+            tag.Scale,
+            rawBypass,
+            forceMultipleWrites,
+            ReadOnly: false,
+            target.Timeout,
+            verify,
+            TimeSpan.FromMilliseconds(verifyDelayMs),
+            verifyRetries,
+            Coils: null,
+            Registers: registers,
+            AndMask: null,
+            OrMask: null,
+            RequestedValues: [requestedValue],
+            RequestedMaskText: null,
+            RawHex: RegisterWireCodec.FormatRawHex(registers),
+            Tag: target.TagName,
+            Units: tag.Units);
         error = null;
         return true;
     }

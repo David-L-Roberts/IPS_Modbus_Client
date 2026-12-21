@@ -54,7 +54,8 @@ public sealed record RawWriteRequest(
     IReadOnlyList<DecodedModbusValue>? RequestedValues,
     string? RequestedMaskText,
     string RawHex,
-    string? Tag = null);
+    string? Tag = null,
+    string? Units = null);
 
 /// <summary>
 /// Outcome of executing a <see cref="RawWriteRequest"/>.

@@ -28,18 +28,42 @@ public static class TableReadOutputWriter
             Border = stripAnsi ? TableBorder.Ascii : TableBorder.Rounded,
         };
 
-        table.AddColumn("Address");
-        table.AddColumn("Raw Hex");
-        table.AddColumn("Type");
-        table.AddColumn("Value");
-
-        foreach (var item in result.Items)
+        var isTagMode = result.Items.Any(static i => i.Tag is not null);
+        if (isTagMode)
         {
-            table.AddRow(
-                Markup.Escape(item.Address),
-                Markup.Escape(item.RawHex ?? string.Empty),
-                Markup.Escape(item.DataType),
-                Markup.Escape(item.Value?.ToInvariantString() ?? string.Empty));
+            table.AddColumn("Tag");
+            table.AddColumn("Address");
+            table.AddColumn("Raw Hex");
+            table.AddColumn("Value");
+            table.AddColumn("Units");
+            table.AddColumn("Quality");
+
+            foreach (var item in result.Items)
+            {
+                table.AddRow(
+                    Markup.Escape(item.Tag ?? string.Empty),
+                    Markup.Escape(item.Address),
+                    Markup.Escape(item.RawHex ?? string.Empty),
+                    Markup.Escape(item.Value?.ToInvariantString() ?? string.Empty),
+                    Markup.Escape(item.Units ?? string.Empty),
+                    Markup.Escape(item.Quality.ToString()));
+            }
+        }
+        else
+        {
+            table.AddColumn("Address");
+            table.AddColumn("Raw Hex");
+            table.AddColumn("Type");
+            table.AddColumn("Value");
+
+            foreach (var item in result.Items)
+            {
+                table.AddRow(
+                    Markup.Escape(item.Address),
+                    Markup.Escape(item.RawHex ?? string.Empty),
+                    Markup.Escape(item.DataType),
+                    Markup.Escape(item.Value?.ToInvariantString() ?? string.Empty));
+            }
         }
 
         console.Write(table);
