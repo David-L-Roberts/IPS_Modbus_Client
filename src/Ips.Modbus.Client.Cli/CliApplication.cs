@@ -15,7 +15,9 @@ public sealed record CliRuntimeContext(
     bool IsErrorRedirected = true,
     Func<string, string?>? GetEnvironmentVariable = null,
     string? BaseDirectory = null,
-    Action<IObservabilityBuilder>? ConfigureObservability = null)
+    Action<IObservabilityBuilder>? ConfigureObservability = null,
+    bool IsInputRedirected = true,
+    TextReader? InputReader = null)
 {
     internal Func<string, string?> EffectiveGetEnvironmentVariable =>
         GetEnvironmentVariable ?? (static _ => null);
@@ -202,6 +204,7 @@ public static class CliApplication
         root.Options.Add(logMaxFilesOption);
 
         root.Subcommands.Add(ReadCommandBuilder.Build(globalOptions, runtime));
+        root.Subcommands.Add(WriteCommandBuilder.Build(globalOptions, runtime));
         return root;
     }
 

@@ -102,6 +102,57 @@ public sealed class ScriptedServerResponse
             }
         },
     };
+
+    public static ScriptedServerResponse ReadHoldingRegisters(params ushort[] words) => new()
+    {
+        ExecuteAsync = async (requestFrame, stream, ct) =>
+        {
+            var tid = BinaryPrimitives.ReadUInt16BigEndian(requestFrame.AsSpan(0, 2));
+            var uid = requestFrame[6];
+            var byteCount = words.Length * 2;
+            var frame = new byte[9 + byteCount];
+            BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(0, 2), tid);
+            BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(2, 2), 0);
+            BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(4, 2), (ushort)(3 + byteCount));
+            frame[6] = uid;
+            frame[7] = (byte)ModbusFunctionCode.ReadHoldingRegisters;
+            frame[8] = (byte)byteCount;
+            for (var i = 0; i < words.Length; i++)
+            {
+                BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(9 + (i * 2), 2), words[i]);
+            }
+
+            await stream.WriteAsync(frame, ct).ConfigureAwait(false);
+            await stream.FlushAsync(ct).ConfigureAwait(false);
+        },
+    };
+
+    public static ScriptedServerResponse ReadCoils(params bool[] coils) => new()
+    {
+        ExecuteAsync = async (requestFrame, stream, ct) =>
+        {
+            var tid = BinaryPrimitives.ReadUInt16BigEndian(requestFrame.AsSpan(0, 2));
+            var uid = requestFrame[6];
+            var byteCount = (coils.Length + 7) / 8;
+            var frame = new byte[9 + byteCount];
+            BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(0, 2), tid);
+            BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(2, 2), 0);
+            BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(4, 2), (ushort)(3 + byteCount));
+            frame[6] = uid;
+            frame[7] = (byte)ModbusFunctionCode.ReadCoils;
+            frame[8] = (byte)byteCount;
+            for (var i = 0; i < coils.Length; i++)
+            {
+                if (coils[i])
+                {
+                    frame[9 + (i / 8)] |= (byte)(1 << (i % 8));
+                }
+            }
+
+            await stream.WriteAsync(frame, ct).ConfigureAwait(false);
+            await stream.FlushAsync(ct).ConfigureAwait(false);
+        },
+    };
 }
 
 /// <summary>
@@ -294,26 +345,68 @@ public sealed class InMemoryModbusTcpServer : ITcpStreamConnector, IAsyncDisposa
         var uid = requestFrame[6];
         var fc = (ModbusFunctionCode)requestFrame[7];
         var startAddress = BinaryPrimitives.ReadUInt16BigEndian(requestFrame.AsSpan(8, 2));
-        var quantity = BinaryPrimitives.ReadUInt16BigEndian(requestFrame.AsSpan(10, 2));
 
         byte[] pdu;
-        switch (fc)
+        lock (_gate)
         {
-            case ModbusFunctionCode.ReadCoils:
-                pdu = BuildBitReadPdu(fc, Coils, startAddress, quantity);
-                break;
-            case ModbusFunctionCode.ReadDiscreteInputs:
-                pdu = BuildBitReadPdu(fc, DiscreteInputs, startAddress, quantity);
-                break;
-            case ModbusFunctionCode.ReadHoldingRegisters:
-                pdu = BuildRegisterReadPdu(fc, HoldingRegisters, startAddress, quantity);
-                break;
-            case ModbusFunctionCode.ReadInputRegisters:
-                pdu = BuildRegisterReadPdu(fc, InputRegisters, startAddress, quantity);
-                break;
-            default:
-                pdu = [(byte)((byte)fc | 0x80), (byte)ModbusExceptionCode.IllegalFunction];
-                break;
+            switch (fc)
+            {
+                case ModbusFunctionCode.ReadCoils:
+                    pdu = BuildBitReadPdu(fc, Coils, startAddress, BinaryPrimitives.ReadUInt16BigEndian(requestFrame.AsSpan(10, 2)));
+                    break;
+                case ModbusFunctionCode.ReadDiscreteInputs:
+                    pdu = BuildBitReadPdu(fc, DiscreteInputs, startAddress, BinaryPrimitives.ReadUInt16BigEndian(requestFrame.AsSpan(10, 2)));
+                    break;
+                case ModbusFunctionCode.ReadHoldingRegisters:
+                    pdu = BuildRegisterReadPdu(fc, HoldingRegisters, startAddress, BinaryPrimitives.ReadUInt16BigEndian(requestFrame.AsSpan(10, 2)));
+                    break;
+                case ModbusFunctionCode.ReadInputRegisters:
+                    pdu = BuildRegisterReadPdu(fc, InputRegisters, startAddress, BinaryPrimitives.ReadUInt16BigEndian(requestFrame.AsSpan(10, 2)));
+                    break;
+                case ModbusFunctionCode.WriteSingleCoil:
+                    var coilWireValue = BinaryPrimitives.ReadUInt16BigEndian(requestFrame.AsSpan(10, 2));
+                    if (coilWireValue is not (ModbusPduCodec.CoilOnWireValue or ModbusPduCodec.CoilOffWireValue))
+                    {
+                        pdu = [(byte)((byte)fc | 0x80), (byte)ModbusExceptionCode.IllegalDataValue];
+                        break;
+                    }
+
+                    Coils[startAddress] = coilWireValue == ModbusPduCodec.CoilOnWireValue;
+                    pdu = requestFrame.AsSpan(7, 5).ToArray();
+                    break;
+                case ModbusFunctionCode.WriteSingleRegister:
+                    HoldingRegisters[startAddress] = BinaryPrimitives.ReadUInt16BigEndian(requestFrame.AsSpan(10, 2));
+                    pdu = requestFrame.AsSpan(7, 5).ToArray();
+                    break;
+                case ModbusFunctionCode.WriteMultipleCoils:
+                    var coilQty = BinaryPrimitives.ReadUInt16BigEndian(requestFrame.AsSpan(10, 2));
+                    for (var i = 0; i < coilQty; i++)
+                    {
+                        Coils[(ushort)(startAddress + i)] = ((requestFrame[13 + (i / 8)] >> (i % 8)) & 1) != 0;
+                    }
+
+                    pdu = requestFrame.AsSpan(7, 5).ToArray();
+                    break;
+                case ModbusFunctionCode.WriteMultipleRegisters:
+                    var regQty = BinaryPrimitives.ReadUInt16BigEndian(requestFrame.AsSpan(10, 2));
+                    for (var i = 0; i < regQty; i++)
+                    {
+                        HoldingRegisters[(ushort)(startAddress + i)] = BinaryPrimitives.ReadUInt16BigEndian(requestFrame.AsSpan(13 + (i * 2), 2));
+                    }
+
+                    pdu = requestFrame.AsSpan(7, 5).ToArray();
+                    break;
+                case ModbusFunctionCode.MaskWriteRegister:
+                    var andMask = BinaryPrimitives.ReadUInt16BigEndian(requestFrame.AsSpan(10, 2));
+                    var orMask = BinaryPrimitives.ReadUInt16BigEndian(requestFrame.AsSpan(12, 2));
+                    var current = HoldingRegisters.GetValueOrDefault(startAddress);
+                    HoldingRegisters[startAddress] = (ushort)((current & andMask) | (orMask & (ushort)~andMask));
+                    pdu = requestFrame.AsSpan(7, 7).ToArray();
+                    break;
+                default:
+                    pdu = [(byte)((byte)fc | 0x80), (byte)ModbusExceptionCode.IllegalFunction];
+                    break;
+            }
         }
 
         var response = new byte[7 + pdu.Length];

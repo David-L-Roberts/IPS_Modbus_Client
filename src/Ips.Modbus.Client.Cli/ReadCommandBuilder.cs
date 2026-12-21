@@ -1,5 +1,4 @@
 using System.CommandLine;
-using System.Net;
 using Ips.Modbus.Client.Core;
 using Ips.Modbus.Client.Core.Observability;
 using Ips.Modbus.Protocol;
@@ -174,7 +173,7 @@ internal static class ReadCommandBuilder
                 var redactedError = obs.Redactor.Redact(result.ErrorMessage ?? result.OutcomeKind.ToString());
                 errorWriter.WriteLine($"Error: {redactedError}");
                 errorWriter.Flush();
-                return MapFailureExitCode(result.OutcomeKind);
+                return CliParsingHelpers.MapFailureExitCode(result.OutcomeKind);
             }
 
             var stripAnsi = runtime.IsOutputRedirected || noColor || !string.IsNullOrEmpty(runtime.GetNoColorValue());
@@ -206,13 +205,6 @@ internal static class ReadCommandBuilder
         }
     }
 
-    private static int MapFailureExitCode(ModbusOutcomeKind kind) => kind switch
-    {
-        ModbusOutcomeKind.Timeout or ModbusOutcomeKind.TransportError => ExitCodes.TransportError,
-        ModbusOutcomeKind.ModbusException or ModbusOutcomeKind.ProtocolError => ExitCodes.ProtocolError,
-        _ => ExitCodes.UnexpectedError,
-    };
-
     private static bool TryBuildRequest(
         ParseResult parseResult,
         GlobalCliOptions globalOptions,
@@ -242,66 +234,26 @@ internal static class ReadCommandBuilder
         noColor = parseResult.GetValue(globalOptions.NoColor);
 
         var formatText = parseResult.GetValue(globalOptions.Format);
-        if (!TryParseOutputFormat(formatText, out format))
+        if (!CliParsingHelpers.TryParseOutputFormat(formatText, out format))
         {
             error = $"Invalid --format '{formatText}'. Expected table, json, ndjson, or csv.";
             return false;
         }
 
-        var host = parseResult.GetValue(hostOption);
-        if (string.IsNullOrWhiteSpace(host))
+        if (!CliParsingHelpers.TryBuildConnectionOptions(
+            parseResult.GetValue(hostOption),
+            parseResult.GetValue(portOption),
+            parseResult.GetValue(unitIdOption),
+            parseResult.GetValue(timeoutMsOption),
+            parseResult.GetValue(connectTimeoutMsOption),
+            parseResult.GetValue(interFrameDelayMsOption),
+            parseResult.GetValue(clientIpOption),
+            parseResult.GetValue(clientPortOption),
+            out var connectionOptions,
+            out var unitId,
+            out var timeout,
+            out error))
         {
-            error = "--host cannot be empty.";
-            return false;
-        }
-
-        var port = parseResult.GetValue(portOption);
-        if (port is < 1 or > 65535)
-        {
-            error = $"--port {port} must be between 1 and 65535.";
-            return false;
-        }
-
-        var unitId = parseResult.GetValue(unitIdOption);
-        if (unitId is < 0 or > 255)
-        {
-            error = $"--unit-id {unitId} must be between 0 and 255.";
-            return false;
-        }
-
-        var timeoutMs = parseResult.GetValue(timeoutMsOption);
-        if (timeoutMs < 1)
-        {
-            error = $"--timeout-ms {timeoutMs} must be >= 1.";
-            return false;
-        }
-
-        var connectTimeoutMs = parseResult.GetValue(connectTimeoutMsOption);
-        if (connectTimeoutMs < 1)
-        {
-            error = $"--connect-timeout-ms {connectTimeoutMs} must be >= 1.";
-            return false;
-        }
-
-        var interFrameDelayMs = parseResult.GetValue(interFrameDelayMsOption);
-        if (interFrameDelayMs < 0)
-        {
-            error = $"--inter-frame-delay-ms {interFrameDelayMs} must be >= 0.";
-            return false;
-        }
-
-        IPAddress? clientIp = null;
-        var clientIpText = parseResult.GetValue(clientIpOption);
-        if (!string.IsNullOrWhiteSpace(clientIpText) && !IPAddress.TryParse(clientIpText.Trim(), out clientIp))
-        {
-            error = $"--client-ip '{clientIpText}' must be a valid IPv4 or IPv6 literal address.";
-            return false;
-        }
-
-        var clientPort = parseResult.GetValue(clientPortOption);
-        if (clientPort is not null && clientPort.Value is < 1 or > 65535)
-        {
-            error = $"--client-port {clientPort.Value} must be between 1 and 65535.";
             return false;
         }
 
@@ -324,7 +276,7 @@ internal static class ReadCommandBuilder
         {
             dataType = isBitArea || isBitIndexed ? TagDataType.Bool : TagDataType.UInt16;
         }
-        else if (!TryParseDataType(typeText, out dataType))
+        else if (!CliParsingHelpers.TryParseDataType(typeText, out dataType))
         {
             error = $"Invalid --type '{typeText}'. Expected BOOL, INT16, UINT16, INT32, UINT32, INT64, UINT64, FLOAT32, FLOAT64, HEX16, or HEX32.";
             return false;
@@ -337,7 +289,7 @@ internal static class ReadCommandBuilder
         }
 
         var endianText = parseResult.GetValue(endianOption);
-        if (!TryParseEndianness(endianText, out var endianness))
+        if (!CliParsingHelpers.TryParseEndianness(endianText, out var endianness))
         {
             error = $"Invalid --endian '{endianText}'. Expected ABCD, CDAB, BADC, or DCBA.";
             return false;
@@ -401,23 +353,15 @@ internal static class ReadCommandBuilder
             return false;
         }
 
-        var connectionOptions = new TcpConnectionOptions(
-            host.Trim(),
-            port,
-            clientIp,
-            clientPort,
-            TimeSpan.FromMilliseconds(connectTimeoutMs),
-            TimeSpan.FromMilliseconds(interFrameDelayMs));
-
         request = new RawReadRequest(
-            connectionOptions,
-            (byte)unitId,
+            connectionOptions!,
+            unitId,
             startAddress,
             (ushort)quantity,
             dataType,
             endianness,
             scale,
-            TimeSpan.FromMilliseconds(timeoutMs));
+            timeout);
         error = null;
         return true;
     }
@@ -472,51 +416,5 @@ internal static class ReadCommandBuilder
         address = new ModbusAddress(area, (ushort)addr.Value);
         error = null;
         return true;
-    }
-
-    private static bool TryParseOutputFormat(string? text, out OutputFormat format)
-    {
-        format = text?.Trim().ToLowerInvariant() switch
-        {
-            "table" => OutputFormat.Table,
-            "json" => OutputFormat.Json,
-            "ndjson" => OutputFormat.Ndjson,
-            "csv" => OutputFormat.Csv,
-            _ => (OutputFormat)(-1),
-        };
-        return Enum.IsDefined(format);
-    }
-
-    private static bool TryParseDataType(string text, out TagDataType dataType)
-    {
-        dataType = text.Trim().ToUpperInvariant() switch
-        {
-            "BOOL" => TagDataType.Bool,
-            "INT16" => TagDataType.Int16,
-            "UINT16" => TagDataType.UInt16,
-            "INT32" => TagDataType.Int32,
-            "UINT32" => TagDataType.UInt32,
-            "INT64" => TagDataType.Int64,
-            "UINT64" => TagDataType.UInt64,
-            "FLOAT32" => TagDataType.Float32,
-            "FLOAT64" => TagDataType.Float64,
-            "HEX16" => TagDataType.Hex16,
-            "HEX32" => TagDataType.Hex32,
-            _ => (TagDataType)(-1),
-        };
-        return Enum.IsDefined(dataType);
-    }
-
-    private static bool TryParseEndianness(string? text, out RegisterEndianness endianness)
-    {
-        endianness = text?.Trim().ToUpperInvariant() switch
-        {
-            "ABCD" => RegisterEndianness.Abcd,
-            "CDAB" => RegisterEndianness.Cdab,
-            "BADC" => RegisterEndianness.Badc,
-            "DCBA" => RegisterEndianness.Dcba,
-            _ => (RegisterEndianness)(-1),
-        };
-        return Enum.IsDefined(endianness);
     }
 }

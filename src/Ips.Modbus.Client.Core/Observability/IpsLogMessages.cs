@@ -69,8 +69,96 @@ public static partial class IpsLogMessages
     [LoggerMessage(
         EventId = 3000,
         Level = LogLevel.Information,
-        Message = "Modbus write target={target_server} tag={tag_name} outcome={outcome}")]
-    public static partial void WriteExecuted(ILogger logger, string target_server, string tag_name, string outcome);
+        Message = "Modbus write executed target={target_server} uid={unit_id} tag={tag_name} address={address} fc={function_code} outcome={outcome} rtt={rtt_ms:F2}ms raw={raw_hex}")]
+    public static partial void WriteExecuted(
+        ILogger logger,
+        string target_server,
+        byte unit_id,
+        string tag_name,
+        string address,
+        string function_code,
+        string outcome,
+        double rtt_ms,
+        string raw_hex);
+
+    [LoggerMessage(
+        EventId = 3001,
+        Level = LogLevel.Warning,
+        Message = "Modbus write blocked by safety policy target={target_server} address={address} fc={function_code} reason={reason}")]
+    public static partial void WriteBlocked(
+        ILogger logger,
+        string target_server,
+        string address,
+        string function_code,
+        string reason);
+
+    [LoggerMessage(
+        EventId = 3002,
+        Level = LogLevel.Warning,
+        Message = "Modbus write declined at confirmation prompt target={target_server} address={address} fc={function_code}")]
+    public static partial void WriteConfirmationDeclined(
+        ILogger logger,
+        string target_server,
+        string address,
+        string function_code);
+
+    [LoggerMessage(
+        EventId = 3003,
+        Level = LogLevel.Information,
+        Message = "Modbus write confirmation {confirmation_result} target={target_server} address={address} fc={function_code}")]
+    public static partial void WriteConfirmationOutcome(
+        ILogger logger,
+        string confirmation_result,
+        string target_server,
+        string address,
+        string function_code);
+
+    [LoggerMessage(
+        EventId = 3004,
+        Level = LogLevel.Error,
+        Message = "Modbus write failed target={target_server} uid={unit_id} address={address} fc={function_code} outcome={outcome} error={reason}")]
+    public static partial void WriteFailed(
+        ILogger logger,
+        string target_server,
+        byte unit_id,
+        string address,
+        string function_code,
+        string outcome,
+        string reason);
+
+    [LoggerMessage(
+        EventId = 3010,
+        Level = LogLevel.Information,
+        Message = "Modbus write verify passed target={target_server} address={address} attempts={attempts} read_back={raw_hex}")]
+    public static partial void WriteVerifyPassed(
+        ILogger logger,
+        string target_server,
+        string address,
+        int attempts,
+        string raw_hex);
+
+    [LoggerMessage(
+        EventId = 3011,
+        Level = LogLevel.Warning,
+        Message = "Modbus write verify retry {attempt}/{max_attempts} target={target_server} address={address} reason={reason}")]
+    public static partial void WriteVerifyRetry(
+        ILogger logger,
+        string target_server,
+        string address,
+        int attempt,
+        int max_attempts,
+        string reason);
+
+    [LoggerMessage(
+        EventId = 3012,
+        Level = LogLevel.Error,
+        Message = "Modbus write verify failed target={target_server} address={address} attempts={attempts} reason={reason}")]
+    public static partial void WriteVerifyFailed(
+        ILogger logger,
+        string target_server,
+        string address,
+        int attempts,
+        string reason);
 
     [LoggerMessage(
         EventId = 4000,

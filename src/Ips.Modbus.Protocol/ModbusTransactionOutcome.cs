@@ -57,4 +57,7 @@ public static class ModbusTransactionOutcome
 
     public static ModbusTransactionOutcome<T> ModbusException<T>(ModbusExceptionCode code, ModbusTransactionDiagnostics diagnostics, string? message = null) =>
         new(ModbusOutcomeKind.ModbusException, default, diagnostics, code, message ?? $"Modbus exception {ModbusExceptionCodes.Format(code)}.");
+
+    public static ModbusTransactionOutcome<T> PolicyError<T>(ModbusTransactionDiagnostics diagnostics, string message) =>
+        new(ModbusOutcomeKind.PolicyError, default, diagnostics, null, message);
 }

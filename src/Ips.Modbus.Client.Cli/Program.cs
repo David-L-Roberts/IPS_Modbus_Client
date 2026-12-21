@@ -31,7 +31,10 @@ internal static class Program
                 Environment.GetEnvironmentVariable("NO_COLOR"),
                 Console.IsErrorRedirected,
                 Environment.GetEnvironmentVariable,
-                AppContext.BaseDirectory);
+                AppContext.BaseDirectory,
+                ConfigureObservability: null,
+                Console.IsInputRedirected,
+                Console.In);
 
             return await CliApplication.RunAsync(args, Console.Out, Console.Error, runtime, cts.Token)
                 .ConfigureAwait(false);

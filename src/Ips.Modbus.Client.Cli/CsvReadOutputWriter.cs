@@ -35,19 +35,9 @@ public static class CsvReadOutputWriter
                 item.QualityDetail ?? string.Empty,
             ];
 
-            outputWriter.WriteLine(string.Join(',', fields.Select(EscapeField)));
+            outputWriter.WriteLine(string.Join(',', fields.Select(CliParsingHelpers.EscapeCsvField)));
         }
 
         outputWriter.Flush();
-    }
-
-    private static string EscapeField(string field)
-    {
-        if (field.IndexOfAny([',', '"', '\r', '\n']) < 0)
-        {
-            return field;
-        }
-
-        return $"\"{field.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
     }
 }

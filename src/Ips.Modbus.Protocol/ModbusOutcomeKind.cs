@@ -10,4 +10,5 @@ public enum ModbusOutcomeKind
     Timeout,
     TransportError,
     ProtocolError,
+    PolicyError,
 }

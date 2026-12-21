@@ -27,6 +27,12 @@ public static class IpsEventIds
     // 3000–3999: Writes / Verify / Safety
     public static readonly EventId WriteExecuted = new(3000, nameof(WriteExecuted));
     public static readonly EventId WriteBlocked = new(3001, nameof(WriteBlocked));
+    public static readonly EventId WriteConfirmationDeclined = new(3002, nameof(WriteConfirmationDeclined));
+    public static readonly EventId WriteConfirmationOutcome = new(3003, nameof(WriteConfirmationOutcome));
+    public static readonly EventId WriteFailed = new(3004, nameof(WriteFailed));
+    public static readonly EventId WriteVerifyPassed = new(3010, nameof(WriteVerifyPassed));
+    public static readonly EventId WriteVerifyRetry = new(3011, nameof(WriteVerifyRetry));
+    public static readonly EventId WriteVerifyFailed = new(3012, nameof(WriteVerifyFailed));
 
     // 4000–4999: DB / Outage Spool / Replay
     public static readonly EventId DbStateChanged = new(4000, nameof(DbStateChanged));

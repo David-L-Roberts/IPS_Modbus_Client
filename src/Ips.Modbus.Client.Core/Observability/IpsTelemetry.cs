@@ -144,19 +144,8 @@ public sealed class IpsTelemetry : IDisposable
             return null;
         }
 
-        var (serverAddress, serverPort) = SplitTarget(diagnostics.Target);
-        var fc = FormatFunctionCode(diagnostics.FunctionCode);
         var outcome = diagnostics.Outcome.ToString();
-
-        activity.SetTag(IpsTelemetryAttributes.TargetServer, diagnostics.Target);
-        activity.SetTag(IpsTelemetryAttributes.ServerAddress, serverAddress);
-        if (serverPort is not null)
-        {
-            activity.SetTag(IpsTelemetryAttributes.ServerPort, serverPort.Value);
-        }
-
-        activity.SetTag(IpsTelemetryAttributes.UnitId, diagnostics.UnitId);
-        activity.SetTag(IpsTelemetryAttributes.FunctionCode, fc);
+        SetCommonModbusActivityTags(activity, diagnostics.Target, diagnostics.UnitId, diagnostics.FunctionCode, sessionId, tagName);
         activity.SetTag(IpsTelemetryAttributes.TransactionId, diagnostics.TransactionId);
         activity.SetTag(IpsTelemetryAttributes.Outcome, outcome);
         activity.SetTag(IpsTelemetryAttributes.RttMs, diagnostics.Rtt.TotalMilliseconds);
@@ -164,16 +153,6 @@ public sealed class IpsTelemetry : IDisposable
         if (diagnostics.ExceptionCode is { } exceptionCode)
         {
             activity.SetTag(IpsTelemetryAttributes.ModbusExceptionCode, FormatExceptionCode(exceptionCode));
-        }
-
-        if (!string.IsNullOrEmpty(sessionId))
-        {
-            activity.SetTag(IpsTelemetryAttributes.SessionId, sessionId);
-        }
-
-        if (!string.IsNullOrEmpty(tagName))
-        {
-            activity.SetTag(IpsTelemetryAttributes.TagName, tagName);
         }
 
         if (diagnostics.Outcome == ModbusOutcomeKind.Success)
@@ -188,6 +167,86 @@ public sealed class IpsTelemetry : IDisposable
 
         activity.SetEndTime(diagnostics.RxTimestamp.UtcDateTime);
         return activity;
+    }
+
+    public Activity? StartModbusWriteActivity(
+        string targetServer,
+        byte unitId,
+        ModbusFunctionCode functionCode,
+        string? sessionId = null,
+        string? tagName = null)
+    {
+        var activity = ActivitySource.StartActivity(
+            IpsActivityNames.ModbusWrite,
+            ActivityKind.Internal);
+
+        if (activity is null)
+        {
+            return null;
+        }
+
+        SetCommonModbusActivityTags(activity, targetServer, unitId, functionCode, sessionId, tagName);
+        return activity;
+    }
+
+    private static void SetCommonModbusActivityTags(
+        Activity activity,
+        string targetServer,
+        byte unitId,
+        ModbusFunctionCode functionCode,
+        string? sessionId,
+        string? tagName)
+    {
+        var (serverAddress, serverPort) = SplitTarget(targetServer);
+        activity.SetTag(IpsTelemetryAttributes.TargetServer, targetServer);
+        activity.SetTag(IpsTelemetryAttributes.ServerAddress, serverAddress);
+        if (serverPort is not null)
+        {
+            activity.SetTag(IpsTelemetryAttributes.ServerPort, serverPort.Value);
+        }
+
+        activity.SetTag(IpsTelemetryAttributes.UnitId, unitId);
+        activity.SetTag(IpsTelemetryAttributes.FunctionCode, FormatFunctionCode(functionCode));
+
+        if (!string.IsNullOrEmpty(sessionId))
+        {
+            activity.SetTag(IpsTelemetryAttributes.SessionId, sessionId);
+        }
+
+        if (!string.IsNullOrEmpty(tagName))
+        {
+            activity.SetTag(IpsTelemetryAttributes.TagName, tagName);
+        }
+    }
+
+    public void CompleteModbusWriteActivity(
+        Activity? activity,
+        bool succeeded,
+        string outcome,
+        double rttMs,
+        ModbusExceptionCode? exceptionCode = null,
+        string? errorMessage = null)
+    {
+        if (activity is null)
+        {
+            return;
+        }
+
+        activity.SetTag(IpsTelemetryAttributes.Outcome, outcome);
+        activity.SetTag(IpsTelemetryAttributes.RttMs, rttMs);
+        if (exceptionCode is { } code)
+        {
+            activity.SetTag(IpsTelemetryAttributes.ModbusExceptionCode, FormatExceptionCode(code));
+        }
+
+        if (succeeded)
+        {
+            activity.SetStatus(ActivityStatusCode.Ok);
+        }
+        else
+        {
+            activity.SetStatus(ActivityStatusCode.Error, _redactor.Redact(errorMessage ?? outcome));
+        }
     }
 
     public void RecordTransaction(ModbusTransactionDiagnostics diagnostics)
