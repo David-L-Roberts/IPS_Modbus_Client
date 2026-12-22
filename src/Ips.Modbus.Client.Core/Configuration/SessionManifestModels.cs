@@ -28,6 +28,15 @@ public static class TargetServerDefaults
 }
 
 /// <summary>
+/// Normalized TCP endpoint identity used for <c>share_connection</c> grouping and pinned-port conflict detection.
+/// </summary>
+public readonly record struct ConnectionEndpointKey(
+    string ClientIp,
+    int? ClientPort,
+    string NormalizedServerHost,
+    int ServerPort);
+
+/// <summary>
 /// Effective Target Server configuration after 3-tier inheritance
 /// (<c>target_servers[]</c> → <c>defaults</c> → built-in defaults) and CSV loading.
 /// </summary>
@@ -65,6 +74,19 @@ public sealed record TargetServerConfig(
         ClientPort,
         TimeSpan.FromMilliseconds(ConnectTimeoutMs),
         TimeSpan.FromMilliseconds(InterFrameDelayMs));
+
+    public ConnectionEndpointKey GetConnectionEndpointKey()
+    {
+        var trimmed = ServerIp.Trim();
+        var normalizedHost = (trimmed.Contains('.') || trimmed.Contains(':')) && IPAddress.TryParse(trimmed, out var ip)
+            ? ip.ToString()
+            : trimmed.ToLowerInvariant();
+        return new ConnectionEndpointKey(
+            ClientIp?.ToString() ?? string.Empty,
+            ClientPort,
+            normalizedHost,
+            ServerPort);
+    }
 }
 
 /// <summary>
@@ -125,6 +147,10 @@ public sealed class SessionManifest
     public string ManifestPath { get; }
     public string CanonicalJson { get; }
     public string ManifestSha256 { get; }
+
+    public bool HasActiveTagHistory =>
+        EnabledTargetServers.Any(static s =>
+            s.EnableTagHistory && s.Tags.Any(static t => t.Definition.HistoryMode != HistoryMode.None));
 
     public bool TryFindTag(string tagName, out ResolvedTag? tag)
     {

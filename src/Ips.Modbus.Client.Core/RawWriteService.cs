@@ -1,5 +1,7 @@
+using System.Diagnostics;
 using System.Globalization;
 using Ips.Modbus.Client.Core.Observability;
+using Ips.Modbus.Client.Core.Polling;
 using Ips.Modbus.Protocol;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -48,6 +50,170 @@ public static class RawWriteService
             timeProvider);
 
         var writeOutcome = await DispatchWriteAsync(client, request, cancellationToken).ConfigureAwait(false);
+        return await CompleteWriteAndVerifyAsync(
+            client,
+            request,
+            writeOutcome,
+            telemetry,
+            writeActivity,
+            timeProvider,
+            log,
+            secretRedactor,
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public static async Task<RawWriteResult> ExecuteOnConnectionAsync(
+        RawWriteRequest request,
+        ManagedModbusConnection connection,
+        IpsTelemetry? telemetry = null,
+        ILogger? logger = null,
+        SecretRedactor? redactor = null,
+        string? sessionId = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(connection);
+
+        var log = logger ?? NullLogger.Instance;
+        var secretRedactor = redactor ?? SecretRedactor.Default;
+        var target = request.ConnectionOptions.TargetDisplay;
+        var addressText = request.Address.ToString();
+        var fcText = FormatFunctionCode(request.EffectiveFunctionCode);
+
+        using var writeActivity = telemetry?.StartModbusWriteActivity(
+            target,
+            request.UnitId,
+            request.EffectiveFunctionCode,
+            sessionId,
+            tagName: request.Tag);
+
+        if (request.ReadOnly)
+        {
+            var now = connection.TimeProvider.GetUtcNow();
+            var policyMsg = $"Write blocked by read-only policy for FC {fcText}.";
+            var policyDiag = new ModbusTransactionDiagnostics(
+                target,
+                TransactionId: 0,
+                request.UnitId,
+                request.EffectiveFunctionCode,
+                ReadOnlyMemory<byte>.Empty,
+                ReadOnlyMemory<byte>.Empty,
+                TimeSpan.Zero,
+                now,
+                now,
+                ModbusOutcomeKind.PolicyError,
+                ErrorMessage: policyMsg);
+            var safePolicy = secretRedactor.Redact(policyMsg);
+            IpsLogMessages.WriteBlocked(log, target, addressText, fcText, safePolicy);
+            telemetry?.CompleteModbusWriteActivity(writeActivity, succeeded: false, "PolicyBlocked", 0, errorMessage: safePolicy);
+            return CreateResult(request, policyDiag, RawWriteOutcomeKind.PolicyBlocked, null, null, null, false, policyMsg, 0);
+        }
+
+        var clientOptions = new ModbusClientOptions(request.ReadOnly, request.ForceMultipleWrites);
+
+        try
+        {
+            // When --verify is active with VerifyDelay == 0, keep write + read-back inside ONE High lease
+            // so no Normal poll block can interleave between them (spec §5.5).
+            if (request.Verify && request.VerifyDelay == TimeSpan.Zero)
+            {
+                return await connection.ExecuteHighPriorityAsync(
+                    async (rawTransport, ct) =>
+                    {
+                        // Do NOT dispose client: connection owns rawTransport.
+                        var client = new ModbusClient(rawTransport, clientOptions, connection.TimeProvider);
+                        var writeOutcome = await DispatchWriteAsync(client, request, ct).ConfigureAwait(false);
+                        return await CompleteWriteAndVerifyAsync(
+                            client,
+                            request,
+                            writeOutcome,
+                            telemetry,
+                            writeActivity,
+                            connection.TimeProvider,
+                            log,
+                            secretRedactor,
+                            ct).ConfigureAwait(false);
+                    },
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            var writeOutcome = await connection.ExecuteHighPriorityAsync(
+                (rawTransport, ct) =>
+                {
+                    // Do NOT dispose client: connection owns rawTransport.
+                    var client = new ModbusClient(rawTransport, clientOptions, connection.TimeProvider);
+                    return DispatchWriteAsync(client, request, ct);
+                },
+                cancellationToken).ConfigureAwait(false);
+
+            if (!request.Verify || !writeOutcome.IsSuccess)
+            {
+                return await CompleteWriteAndVerifyAsync(
+                    client: null,
+                    request,
+                    writeOutcome,
+                    telemetry,
+                    writeActivity,
+                    connection.TimeProvider,
+                    log,
+                    secretRedactor,
+                    cancellationToken).ConfigureAwait(false);
+            }
+
+            // VerifyDelay > 0: wait outside the gate, then acquire High priority per read-back attempt.
+            var verifyResult = await VerifyReadBackOnConnectionAsync(
+                connection,
+                clientOptions,
+                request,
+                log,
+                secretRedactor,
+                cancellationToken).ConfigureAwait(false);
+
+            return FinalizeVerifyOutcome(
+                request,
+                writeOutcome.Diagnostics,
+                verifyResult,
+                telemetry,
+                writeActivity,
+                log,
+                secretRedactor);
+        }
+        catch (ModbusConnectionOfflineException ex)
+        {
+            var now = connection.TimeProvider.GetUtcNow();
+            var offlineDiag = new ModbusTransactionDiagnostics(
+                target,
+                TransactionId: 0,
+                request.UnitId,
+                request.EffectiveFunctionCode,
+                ReadOnlyMemory<byte>.Empty,
+                ReadOnlyMemory<byte>.Empty,
+                TimeSpan.Zero,
+                now,
+                now,
+                ModbusOutcomeKind.TransportError,
+                ErrorMessage: ex.Message);
+            var safeError = secretRedactor.Redact(ex.Message);
+            IpsLogMessages.WriteFailed(log, target, request.UnitId, addressText, fcText, "Offline", safeError);
+            telemetry?.CompleteModbusWriteActivity(writeActivity, succeeded: false, "Offline", 0, errorMessage: safeError);
+            return CreateResult(request, offlineDiag, RawWriteOutcomeKind.Offline, null, null, null, false, ex.Message, 0);
+        }
+    }
+
+    private static async Task<RawWriteResult> CompleteWriteAndVerifyAsync(
+        ModbusClient? client,
+        RawWriteRequest request,
+        ModbusTransactionOutcome<ModbusWriteAck> writeOutcome,
+        IpsTelemetry? telemetry,
+        Activity? writeActivity,
+        TimeProvider timeProvider,
+        ILogger log,
+        SecretRedactor secretRedactor,
+        CancellationToken cancellationToken)
+    {
+        var target = request.ConnectionOptions.TargetDisplay;
+        var addressText = request.Address.ToString();
+        var tagLabel = request.Tag ?? string.Empty;
         var actualFc = writeOutcome.Diagnostics.FunctionCode;
         var actualFcText = FormatFunctionCode(actualFc);
         var writeRtt = writeOutcome.Diagnostics.Rtt;
@@ -104,12 +270,37 @@ public static class RawWriteService
         }
 
         var verifyResult = await VerifyReadBackAsync(
-            client,
+            client!,
             request,
             timeProvider,
             log,
             secretRedactor,
             cancellationToken).ConfigureAwait(false);
+
+        return FinalizeVerifyOutcome(
+            request,
+            writeOutcome.Diagnostics,
+            verifyResult,
+            telemetry,
+            writeActivity,
+            log,
+            secretRedactor);
+    }
+
+    private static RawWriteResult FinalizeVerifyOutcome(
+        RawWriteRequest request,
+        ModbusTransactionDiagnostics writeDiagnostics,
+        VerifyAttemptResult verifyResult,
+        IpsTelemetry? telemetry,
+        Activity? writeActivity,
+        ILogger log,
+        SecretRedactor secretRedactor)
+    {
+        var target = request.ConnectionOptions.TargetDisplay;
+        var addressText = request.Address.ToString();
+        var tagLabel = request.Tag ?? string.Empty;
+        var actualFcText = FormatFunctionCode(writeDiagnostics.FunctionCode);
+        var writeRtt = writeDiagnostics.Rtt;
 
         if (verifyResult.Matched)
         {
@@ -119,7 +310,7 @@ public static class RawWriteService
 
             return CreateResult(
                 request,
-                writeOutcome.Diagnostics,
+                writeDiagnostics,
                 RawWriteOutcomeKind.Success,
                 verified: true,
                 verifyResult.ReadBackValues,
@@ -141,7 +332,7 @@ public static class RawWriteService
 
         return CreateResult(
             request,
-            writeOutcome.Diagnostics,
+            writeDiagnostics,
             verifyResult.OutcomeKind,
             verified: false,
             verifyResult.ReadBackValues,
@@ -149,6 +340,69 @@ public static class RawWriteService
             succeeded: false,
             errorMessage: verifyResult.ErrorMessage,
             verifyResult.Attempts);
+    }
+
+    private static async Task<VerifyAttemptResult> VerifyReadBackOnConnectionAsync(
+        ManagedModbusConnection connection,
+        ModbusClientOptions clientOptions,
+        RawWriteRequest request,
+        ILogger logger,
+        SecretRedactor redactor,
+        CancellationToken cancellationToken)
+    {
+        var maxAttempts = 1 + Math.Max(0, request.VerifyRetries);
+        var target = request.ConnectionOptions.TargetDisplay;
+        var addressText = request.Address.ToString();
+        var effectiveScale = request.RawBypass ? LinearScale.Identity : request.Scale;
+
+        for (var attempt = 1; attempt <= maxAttempts; attempt++)
+        {
+            if (request.VerifyDelay > TimeSpan.Zero)
+            {
+                await Task.Delay(request.VerifyDelay, connection.TimeProvider, cancellationToken).ConfigureAwait(false);
+            }
+
+            VerifyAttemptResult current;
+            try
+            {
+                current = await connection.ExecuteHighPriorityAsync(
+                    (rawTransport, ct) =>
+                    {
+                        var client = new ModbusClient(rawTransport, clientOptions, connection.TimeProvider);
+                        return request.OperationKind == RawWriteOperationKind.Coil
+                            ? VerifyCoilsOnceAsync(client, request, attempt, ct)
+                            : VerifyRegistersOnceAsync(client, request, effectiveScale, attempt, ct);
+                    },
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (ModbusConnectionOfflineException ex)
+            {
+                // Preserve the already-succeeded write diagnostics instead of masking it as an Offline write.
+                return new VerifyAttemptResult(
+                    Matched: false,
+                    RawWriteOutcomeKind.Offline,
+                    ExceptionCode: null,
+                    ReadBackValues: null,
+                    ReadBackRawHex: null,
+                    $"Verify read-back failed: {ex.Message}",
+                    attempt);
+            }
+
+            if (current.Matched || attempt == maxAttempts)
+            {
+                return current;
+            }
+
+            IpsLogMessages.WriteVerifyRetry(
+                logger,
+                target,
+                addressText,
+                attempt,
+                maxAttempts,
+                redactor.Redact(current.ErrorMessage ?? current.OutcomeKind.ToString()));
+        }
+
+        throw new InvalidOperationException("Verify loop terminated unexpectedly.");
     }
 
     private static RawWriteResult CreateResult(

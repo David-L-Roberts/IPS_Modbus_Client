@@ -9,7 +9,7 @@ namespace Ips.Modbus.Client.Core.Polling;
 /// <summary>
 /// Single-target polling engine combining area-based coalescing, adaptive <c>0x02</c> single-span
 /// fallback, fixed-rate <see cref="TimeProvider"/> scheduling, retry/<c>Offline</c>/reconnect state
-/// machine, pinned-port <c>TIME_WAIT</c> diagnostics, and BCL OTel instrumentation (spec §5.2–§5.4, §10.2).
+/// machine, pinned-port <c>TIME_WAIT</c> diagnostics, and BCL OTel instrumentation (spec §5.2–§5.5, §10.2).
 /// </summary>
 public sealed class TargetPoller : IAsyncDisposable
 {
@@ -19,13 +19,11 @@ public sealed class TargetPoller : IAsyncDisposable
     private readonly ILogger _logger;
     private readonly PollReadPlan _plan;
     private readonly PollSampleFilter _filter;
-    private readonly ReconnectTrackingConnector _connector;
-    private readonly ModbusTcpTransport _transport;
-    private readonly ModbusClient _client;
+    private readonly ManagedModbusConnection _connection;
+    private readonly bool _ownsConnection;
     private readonly string _targetDisplay;
 
-    private int _isOnline;
-    private bool _hasEverBeenOnline;
+    private long _overrunCount;
     private bool _disposed;
 
     public TargetPoller(
@@ -36,26 +34,57 @@ public sealed class TargetPoller : IAsyncDisposable
         IModbusDiagnosticsSink diagnosticsSink,
         IpsTelemetry? telemetry = null,
         ILogger? logger = null)
+        : this(
+            tags,
+            options,
+            new ManagedModbusConnection(
+                ValidateAndGetConnectionOptions(options),
+                options.ReconnectDelay,
+                connector ?? throw new ArgumentNullException(nameof(connector)),
+                timeProvider ?? throw new ArgumentNullException(nameof(timeProvider)),
+                diagnosticsSink ?? throw new ArgumentNullException(nameof(diagnosticsSink)),
+                telemetry,
+                logger),
+            ownsConnection: true,
+            telemetry,
+            logger)
+    {
+    }
+
+    public TargetPoller(
+        IEnumerable<PollTagSpec> tags,
+        TargetPollerOptions options,
+        ManagedModbusConnection connection,
+        IpsTelemetry? telemetry = null,
+        ILogger? logger = null)
+        : this(tags, options, connection, ownsConnection: false, telemetry, logger)
+    {
+    }
+
+    private TargetPoller(
+        IEnumerable<PollTagSpec> tags,
+        TargetPollerOptions options,
+        ManagedModbusConnection connection,
+        bool ownsConnection,
+        IpsTelemetry? telemetry,
+        ILogger? logger)
     {
         ArgumentNullException.ThrowIfNull(tags);
         ArgumentNullException.ThrowIfNull(options);
-        ArgumentNullException.ThrowIfNull(connector);
-        ArgumentNullException.ThrowIfNull(timeProvider);
-        ArgumentNullException.ThrowIfNull(diagnosticsSink);
+        ArgumentNullException.ThrowIfNull(connection);
 
         ValidateOptions(options);
 
         _options = options;
-        _timeProvider = timeProvider;
+        _timeProvider = connection.TimeProvider;
         _telemetry = telemetry;
         _logger = logger ?? NullLogger.Instance;
-        _targetDisplay = options.ConnectionOptions.TargetDisplay;
+        _targetDisplay = options.TargetName ?? options.ConnectionOptions.TargetDisplay;
 
         _plan = new PollReadPlan(tags, options.Coalescing);
         _filter = new PollSampleFilter(options.OnChangeOnly);
-        _connector = new ReconnectTrackingConnector(connector, () => _telemetry?.RecordReconnect(_targetDisplay));
-        _transport = new ModbusTcpTransport(_connector, options.ConnectionOptions, timeProvider, diagnosticsSink);
-        _client = new ModbusClient(_transport, new ModbusClientOptions(ReadOnly: true), timeProvider);
+        _connection = connection;
+        _ownsConnection = ownsConnection;
 
         IpsLogMessages.ModbusCoalescingPlanBuilt(
             _logger,
@@ -66,7 +95,9 @@ public sealed class TargetPoller : IAsyncDisposable
 
     public PollReadPlan Plan => _plan;
 
-    public bool IsOnline => Volatile.Read(ref _isOnline) != 0;
+    public bool IsOnline => _connection.IsOnline;
+
+    internal long OverrunCount => Interlocked.Read(ref _overrunCount);
 
     public async Task<PollRunSummary> RunAsync(
         Func<PollCycleEvent, Task> onCycle,
@@ -95,8 +126,66 @@ public sealed class TargetPoller : IAsyncDisposable
 
         try
         {
+            // Non-fatal startup reachability probe (spec §5.4).
+            if (_options.ProbeInitialConnect && _plan.AllMonitoredTags.Count > 0 && !ct.IsCancellationRequested)
+            {
+                ModbusConnectionOfflineEvent? startupOffline;
+                try
+                {
+                    startupOffline = await _connection.EnsureInitialConnectAsync(ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (durationCts is { IsCancellationRequested: true } && !cancellationToken.IsCancellationRequested)
+                {
+                    completedByLimit = true;
+                    return new PollRunSummary(cyclesCompleted, samplesEmitted, overrunCount, completedByLimit);
+                }
+
+                if (startupOffline is not null)
+                {
+                    var badSamples = BuildFilteredBadSamples(startupOffline.Timestamp, startupOffline.Quality, startupOffline.Reason);
+                    if (badSamples.Count > 0)
+                    {
+                        samplesEmitted += badSamples.Count;
+                        await onCycle(new PollCycleEvent(tickIndex, startupOffline.Timestamp, badSamples, IsOfflineTransition: true)).ConfigureAwait(false);
+                    }
+
+                    var recovered = await WaitUntilOnlineAsync(startupOffline, onCycle, tickIndex, value => samplesEmitted += value, durationCts, cancellationToken, ct)
+                        .ConfigureAwait(false);
+                    if (!recovered)
+                    {
+                        completedByLimit = durationCts is { IsCancellationRequested: true } && !cancellationToken.IsCancellationRequested;
+                        return new PollRunSummary(cyclesCompleted, samplesEmitted, overrunCount, completedByLimit);
+                    }
+
+                    cadenceStartTimestamp = _timeProvider.GetTimestamp();
+                    cadenceStep = 0;
+                }
+            }
+
             while (!ct.IsCancellationRequested)
             {
+                if (_connection.TryGetOfflineEvent(out var existingOffline))
+                {
+                    var badSamples = BuildFilteredBadSamples(existingOffline!.Timestamp, existingOffline.Quality, existingOffline.Reason);
+                    if (badSamples.Count > 0)
+                    {
+                        samplesEmitted += badSamples.Count;
+                        await onCycle(new PollCycleEvent(tickIndex, existingOffline.Timestamp, badSamples, IsOfflineTransition: true)).ConfigureAwait(false);
+                    }
+
+                    var recovered = await WaitUntilOnlineAsync(existingOffline, onCycle, tickIndex, value => samplesEmitted += value, durationCts, cancellationToken, ct)
+                        .ConfigureAwait(false);
+                    if (!recovered)
+                    {
+                        completedByLimit = durationCts is { IsCancellationRequested: true } && !cancellationToken.IsCancellationRequested;
+                        break;
+                    }
+
+                    cadenceStartTimestamp = _timeProvider.GetTimestamp();
+                    cadenceStep = 0;
+                    continue;
+                }
+
                 CycleExecutionResult cycleResult;
                 try
                 {
@@ -123,9 +212,18 @@ public sealed class TargetPoller : IAsyncDisposable
                 {
                     if (cycleResult.TransitionedOffline)
                     {
-                        if (_options.ReconnectDelay > TimeSpan.Zero)
+                        var recovered = await WaitUntilOnlineAsync(
+                            cycleResult.OfflineEvent!,
+                            onCycle,
+                            tickIndex,
+                            value => samplesEmitted += value,
+                            durationCts,
+                            cancellationToken,
+                            ct).ConfigureAwait(false);
+                        if (!recovered)
                         {
-                            await Task.Delay(_options.ReconnectDelay, _timeProvider, ct).ConfigureAwait(false);
+                            completedByLimit = durationCts is { IsCancellationRequested: true } && !cancellationToken.IsCancellationRequested;
+                            break;
                         }
 
                         // Restart fixed-rate cadence immediately on recovery without flagging offline duration as overruns (spec §5.4).
@@ -142,7 +240,7 @@ public sealed class TargetPoller : IAsyncDisposable
 
                     if (remainingTicks > 0)
                     {
-                        await Task.Delay(TimeSpan.FromTicks(remainingTicks), _timeProvider, ct).ConfigureAwait(false);
+                        await DelayWhileOnlineAsync(TimeSpan.FromTicks(remainingTicks), ct).ConfigureAwait(false);
                     }
                     else if (remainingTicks < 0)
                     {
@@ -151,6 +249,7 @@ public sealed class TargetPoller : IAsyncDisposable
                         var skippedTicks = nextStep - cadenceStep;
                         cadenceStep = nextStep;
                         overrunCount++;
+                        Interlocked.Increment(ref _overrunCount);
 
                         _telemetry?.RecordPollOverrun(_targetDisplay);
                         IpsLogMessages.ModbusPollOverrun(
@@ -163,7 +262,7 @@ public sealed class TargetPoller : IAsyncDisposable
                         var delayToNextBoundary = TimeSpan.FromTicks((nextStep * periodTicks) - elapsedSinceStart.Ticks);
                         if (delayToNextBoundary > TimeSpan.Zero)
                         {
-                            await Task.Delay(delayToNextBoundary, _timeProvider, ct).ConfigureAwait(false);
+                            await DelayWhileOnlineAsync(delayToNextBoundary, ct).ConfigureAwait(false);
                         }
                     }
                 }
@@ -171,6 +270,33 @@ public sealed class TargetPoller : IAsyncDisposable
                 {
                     completedByLimit = true;
                     break;
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested && _connection.TryGetOfflineEvent(out var sharedOffline))
+                {
+                    // Sibling Target Server on a shared Connection faulted the socket while we were sleeping between ticks.
+                    var badSamples = BuildFilteredBadSamples(sharedOffline!.Timestamp, sharedOffline.Quality, sharedOffline.Reason);
+                    if (badSamples.Count > 0)
+                    {
+                        samplesEmitted += badSamples.Count;
+                        await onCycle(new PollCycleEvent(tickIndex, sharedOffline.Timestamp, badSamples, IsOfflineTransition: true)).ConfigureAwait(false);
+                    }
+
+                    var recovered = await WaitUntilOnlineAsync(
+                        sharedOffline,
+                        onCycle,
+                        tickIndex,
+                        value => samplesEmitted += value,
+                        durationCts,
+                        cancellationToken,
+                        ct).ConfigureAwait(false);
+                    if (!recovered)
+                    {
+                        completedByLimit = durationCts is { IsCancellationRequested: true } && !cancellationToken.IsCancellationRequested;
+                        break;
+                    }
+
+                    cadenceStartTimestamp = _timeProvider.GetTimestamp();
+                    cadenceStep = 0;
                 }
             }
 
@@ -184,7 +310,6 @@ public sealed class TargetPoller : IAsyncDisposable
         }
         finally
         {
-            SetOfflineSilent();
             linkedCts?.Dispose();
             durationCts?.Dispose();
         }
@@ -198,8 +323,65 @@ public sealed class TargetPoller : IAsyncDisposable
         }
 
         _disposed = true;
-        SetOfflineSilent();
-        await _client.DisposeAsync().ConfigureAwait(false);
+        if (_ownsConnection)
+        {
+            await _connection.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task DelayWhileOnlineAsync(TimeSpan delay, CancellationToken ct)
+    {
+        var onlineToken = _connection.GetOnlineToken();
+        if (!onlineToken.CanBeCanceled)
+        {
+            await Task.Delay(delay, _timeProvider, ct).ConfigureAwait(false);
+            return;
+        }
+
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, onlineToken);
+        await Task.Delay(delay, _timeProvider, linked.Token).ConfigureAwait(false);
+    }
+
+    private async Task<bool> WaitUntilOnlineAsync(
+        ModbusConnectionOfflineEvent offlineEvent,
+        Func<PollCycleEvent, Task> onCycle,
+        long tickIndex,
+        Action<long> onSamplesEmitted,
+        CancellationTokenSource? durationCts,
+        CancellationToken outerCt,
+        CancellationToken ct)
+    {
+        var current = offlineEvent;
+        while (!ct.IsCancellationRequested)
+        {
+            ModbusReconnectResult reconnectResult;
+            try
+            {
+                reconnectResult = await _connection.WaitForReconnectAttemptAsync(current.Epoch, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (durationCts is { IsCancellationRequested: true } && !outerCt.IsCancellationRequested)
+            {
+                return false;
+            }
+
+            if (reconnectResult.IsOnline)
+            {
+                return true;
+            }
+
+            if (reconnectResult.OfflineEvent is { } nextOffline)
+            {
+                current = nextOffline;
+                var badSamples = BuildFilteredBadSamples(nextOffline.Timestamp, nextOffline.Quality, nextOffline.Reason);
+                if (badSamples.Count > 0)
+                {
+                    onSamplesEmitted(badSamples.Count);
+                    await onCycle(new PollCycleEvent(tickIndex, nextOffline.Timestamp, badSamples, IsOfflineTransition: true)).ConfigureAwait(false);
+                }
+            }
+        }
+
+        return false;
     }
 
     private async Task<CycleExecutionResult> ExecuteCycleAsync(long tickIndex, CancellationToken cancellationToken)
@@ -217,10 +399,21 @@ public sealed class TargetPoller : IAsyncDisposable
         var transitionedOffline = false;
         var offlineQuality = SampleQuality.BadDisconnected;
         string? offlineDetail = null;
+        SocketError? offlineSocketError = null;
+        ModbusConnectionOfflineEvent? offlineEvent = null;
         var hadNonFatalError = false;
 
         foreach (var block in dueBlocks)
         {
+            if (_connection.TryGetOfflineEvent(out var existingOffline))
+            {
+                transitionedOffline = true;
+                offlineQuality = existingOffline!.Quality;
+                offlineDetail = existingOffline.Reason;
+                offlineEvent = existingOffline;
+                break;
+            }
+
             var outcome = await ExecuteBlockWithRetriesAsync(block, cycleSamples, cancellationToken).ConfigureAwait(false);
             if (outcome.NeedsSplit)
             {
@@ -237,6 +430,8 @@ public sealed class TargetPoller : IAsyncDisposable
                         transitionedOffline = true;
                         offlineQuality = splitOutcome.OfflineQuality;
                         offlineDetail = splitOutcome.ErrorDetail;
+                        offlineSocketError = splitOutcome.SocketErrorCode;
+                        offlineEvent = splitOutcome.OfflineEvent;
                         break;
                     }
 
@@ -256,6 +451,8 @@ public sealed class TargetPoller : IAsyncDisposable
                 transitionedOffline = true;
                 offlineQuality = outcome.OfflineQuality;
                 offlineDetail = outcome.ErrorDetail;
+                offlineSocketError = outcome.SocketErrorCode;
+                offlineEvent = outcome.OfflineEvent;
                 break;
             }
             else if (outcome.HadError)
@@ -267,19 +464,13 @@ public sealed class TargetPoller : IAsyncDisposable
         var timestamp = _timeProvider.GetUtcNow();
         if (transitionedOffline)
         {
-            TransitionToOffline(offlineDetail ?? offlineQuality.ToString());
-            var badSamples = new List<ReadSampleItem>();
-            foreach (var tag in _plan.AllMonitoredTags)
-            {
-                var badItem = BuildBadSample(tag, timestamp, offlineQuality, offlineDetail);
-                if (_filter.ShouldEmit(badItem))
-                {
-                    badSamples.Add(badItem);
-                }
-            }
-
+            offlineEvent ??= _connection.MarkOffline(offlineQuality, offlineDetail ?? offlineQuality.ToString(), offlineSocketError);
+            var badSamples = BuildFilteredBadSamples(timestamp, offlineQuality, offlineDetail);
             _telemetry?.CompleteModbusPollCycleActivity(cycleActivity, succeeded: false, badSamples.Count, "Offline", offlineDetail);
-            return new CycleExecutionResult(new PollCycleEvent(tickIndex, timestamp, badSamples, IsOfflineTransition: true), TransitionedOffline: true);
+            return new CycleExecutionResult(
+                new PollCycleEvent(tickIndex, timestamp, badSamples, IsOfflineTransition: true),
+                TransitionedOffline: true,
+                offlineEvent);
         }
 
         var filtered = _filter.Filter(cycleSamples);
@@ -289,7 +480,10 @@ public sealed class TargetPoller : IAsyncDisposable
             filtered.Count,
             hadNonFatalError ? "PartialError" : "Ok");
 
-        return new CycleExecutionResult(new PollCycleEvent(tickIndex, timestamp, filtered, IsOfflineTransition: false), TransitionedOffline: false);
+        return new CycleExecutionResult(
+            new PollCycleEvent(tickIndex, timestamp, filtered, IsOfflineTransition: false),
+            TransitionedOffline: false,
+            OfflineEvent: null);
     }
 
     private async Task<BlockExecutionOutcome> ExecuteBlockWithRetriesAsync(
@@ -303,24 +497,39 @@ public sealed class TargetPoller : IAsyncDisposable
 
         for (var attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            var isBitArea = block.Area is ModbusArea.Coil or ModbusArea.DiscreteInput;
-            BlockExecutionOutcome? failure;
-            if (isBitArea)
-            {
-                var outcome = block.Area == ModbusArea.Coil
-                    ? await _client.ReadCoilsAsync(_options.UnitId, block.StartOffset, block.Quantity, _options.PollTimeout, cancellationToken).ConfigureAwait(false)
-                    : await _client.ReadDiscreteInputsAsync(_options.UnitId, block.StartOffset, block.Quantity, _options.PollTimeout, cancellationToken).ConfigureAwait(false);
+            // Run the transaction AND any immediate Online/Offline state transition inside the same
+            // Normal gate lease so a queued sibling on a shared Connection cannot sneak in and
+            // reconnect before MarkOffline() takes effect (spec §5.5).
+            var currentAttempt = attempt;
+            var failure = await _connection.ExecuteNormalPriorityAsync(
+                async (rawTransport, ct) =>
+                {
+                    if (_connection.TryGetOfflineEvent(out var existingOffline))
+                    {
+                        return BlockExecutionOutcome.Offline(existingOffline!.Quality, existingOffline.Reason, socketErrorCode: null, existingOffline);
+                    }
 
-                failure = HandleBlockOutcome(block, fc, fcText, attempt, maxAttempts, outcome, () => DecodeBitBlock(block, outcome.Value!, outcome.Diagnostics.RxTimestamp, targetSamples), targetSamples);
-            }
-            else
-            {
-                var outcome = block.Area == ModbusArea.HoldingRegister
-                    ? await _client.ReadHoldingRegistersAsync(_options.UnitId, block.StartOffset, block.Quantity, _options.PollTimeout, cancellationToken).ConfigureAwait(false)
-                    : await _client.ReadInputRegistersAsync(_options.UnitId, block.StartOffset, block.Quantity, _options.PollTimeout, cancellationToken).ConfigureAwait(false);
+                    // Do NOT dispose client: connection owns rawTransport.
+                    var client = new ModbusClient(rawTransport, new ModbusClientOptions(ReadOnly: true), _timeProvider);
+                    var isBitArea = block.Area is ModbusArea.Coil or ModbusArea.DiscreteInput;
+                    if (isBitArea)
+                    {
+                        var outcome = block.Area == ModbusArea.Coil
+                            ? await client.ReadCoilsAsync(_options.UnitId, block.StartOffset, block.Quantity, _options.PollTimeout, ct).ConfigureAwait(false)
+                            : await client.ReadDiscreteInputsAsync(_options.UnitId, block.StartOffset, block.Quantity, _options.PollTimeout, ct).ConfigureAwait(false);
 
-                failure = HandleBlockOutcome(block, fc, fcText, attempt, maxAttempts, outcome, () => DecodeRegisterBlock(block, outcome.Value!, outcome.Diagnostics.RxTimestamp, targetSamples), targetSamples);
-            }
+                        return HandleBlockOutcome(block, fc, fcText, currentAttempt, maxAttempts, outcome, () => DecodeBitBlock(block, outcome.Value!, outcome.Diagnostics.RxTimestamp, targetSamples), targetSamples);
+                    }
+                    else
+                    {
+                        var outcome = block.Area == ModbusArea.HoldingRegister
+                            ? await client.ReadHoldingRegistersAsync(_options.UnitId, block.StartOffset, block.Quantity, _options.PollTimeout, ct).ConfigureAwait(false)
+                            : await client.ReadInputRegistersAsync(_options.UnitId, block.StartOffset, block.Quantity, _options.PollTimeout, ct).ConfigureAwait(false);
+
+                        return HandleBlockOutcome(block, fc, fcText, currentAttempt, maxAttempts, outcome, () => DecodeRegisterBlock(block, outcome.Value!, outcome.Diagnostics.RxTimestamp, targetSamples), targetSamples);
+                    }
+                },
+                cancellationToken).ConfigureAwait(false);
 
             if (failure is not null)
             {
@@ -343,7 +552,7 @@ public sealed class TargetPoller : IAsyncDisposable
     {
         if (outcome.IsSuccess)
         {
-            MarkOnline();
+            _connection.MarkOnline();
             decodeSuccess();
             return BlockExecutionOutcome.Ok();
         }
@@ -376,7 +585,7 @@ public sealed class TargetPoller : IAsyncDisposable
         if (kind == ModbusOutcomeKind.ModbusException && exceptionCode is { } exCode)
         {
             // Valid Modbus exceptions keep the TCP socket open.
-            MarkOnline();
+            _connection.MarkOnline();
 
             // Adaptive single-span fallback on 0x02 from a multi-Tag coalesced block (spec §5.3).
             if (exCode == ModbusExceptionCode.IllegalDataAddress && block.CanSplitOnIllegalDataAddress)
@@ -402,6 +611,7 @@ public sealed class TargetPoller : IAsyncDisposable
                         outcomeText,
                         detailText);
                 }
+
                 return null;
             }
 
@@ -414,19 +624,20 @@ public sealed class TargetPoller : IAsyncDisposable
             return BlockExecutionOutcome.NonFatalError();
         }
 
+        // If a sibling Target Server on a shared Connection already transitioned it Offline, abort immediately.
+        if (_connection.TryGetOfflineEvent(out var existingOffline))
+        {
+            return BlockExecutionOutcome.Offline(existingOffline!.Quality, existingOffline.Reason, diagnostics.SocketErrorCode, existingOffline);
+        }
+
         // Comms error: Timeout, TransportError, or ProtocolError.
-        if (_options.ConnectionOptions.ClientPort is { } pinnedPort
+        if (_options.ConnectionOptions.ClientPort is not null
             && diagnostics.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AddressNotAvailable)
         {
             var reason = errorMessage ?? diagnostics.SocketErrorCode.Value.ToString();
-            IpsLogMessages.ModbusPinnedPortAddressInUse(
-                _logger,
-                _targetDisplay,
-                pinnedPort,
-                (int)_options.ReconnectDelay.TotalMilliseconds,
-                reason);
             // Retry on reconnect_delay_ms instead of tight-looping on TIME_WAIT (spec §5.4).
-            return BlockExecutionOutcome.Offline(SampleQuality.BadDisconnected, reason);
+            var pinnedEvt = _connection.MarkOffline(SampleQuality.BadDisconnected, reason, diagnostics.SocketErrorCode);
+            return BlockExecutionOutcome.Offline(SampleQuality.BadDisconnected, reason, diagnostics.SocketErrorCode, pinnedEvt);
         }
 
         if (attempt < maxAttempts)
@@ -446,13 +657,31 @@ public sealed class TargetPoller : IAsyncDisposable
                     outcomeText,
                     reasonText);
             }
+
             return null;
         }
 
         var offlineQuality = kind == ModbusOutcomeKind.Timeout
             ? SampleQuality.BadTimeout
             : SampleQuality.BadDisconnected;
-        return BlockExecutionOutcome.Offline(offlineQuality, errorMessage ?? kind.ToString());
+        var offlineReason = errorMessage ?? kind.ToString();
+        var offlineEvt = _connection.MarkOffline(offlineQuality, offlineReason, diagnostics.SocketErrorCode);
+        return BlockExecutionOutcome.Offline(offlineQuality, offlineReason, diagnostics.SocketErrorCode, offlineEvt);
+    }
+
+    private List<ReadSampleItem> BuildFilteredBadSamples(DateTimeOffset timestamp, SampleQuality quality, string? detail)
+    {
+        var badSamples = new List<ReadSampleItem>();
+        foreach (var tag in _plan.AllMonitoredTags)
+        {
+            var badItem = BuildBadSample(tag, timestamp, quality, detail);
+            if (_filter.ShouldEmit(badItem))
+            {
+                badSamples.Add(badItem);
+            }
+        }
+
+        return badSamples;
     }
 
     private void DecodeBitBlock(
@@ -553,30 +782,15 @@ public sealed class TargetPoller : IAsyncDisposable
             quality,
             detail);
 
-    private void MarkOnline()
-    {
-        if (Interlocked.Exchange(ref _isOnline, 1) == 0)
-        {
-            _hasEverBeenOnline = true;
-            IpsLogMessages.ModbusConnectionChanged(_logger, _targetDisplay, "Online");
-        }
-    }
-
-    private void TransitionToOffline(string reason)
-    {
-        var wasOnline = Interlocked.Exchange(ref _isOnline, 0) != 0;
-        if (wasOnline || !_hasEverBeenOnline)
-        {
-            IpsLogMessages.ModbusConnectionChanged(_logger, _targetDisplay, "Offline");
-        }
-
-        IpsLogMessages.ModbusTargetOffline(_logger, _targetDisplay, reason, (int)_options.ReconnectDelay.TotalMilliseconds);
-    }
-
-    private void SetOfflineSilent() => Interlocked.Exchange(ref _isOnline, 0);
-
     private static bool IsTransientModbusException(ModbusExceptionCode code) =>
         code is ModbusExceptionCode.ServerDeviceBusy or ModbusExceptionCode.GatewayTargetDeviceFailedToRespond;
+
+    private static TcpConnectionOptions ValidateAndGetConnectionOptions(TargetPollerOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        ValidateOptions(options);
+        return options.ConnectionOptions;
+    }
 
     private static void ValidateOptions(TargetPollerOptions options)
     {
@@ -611,35 +825,28 @@ public sealed class TargetPoller : IAsyncDisposable
         }
     }
 
-    private readonly record struct CycleExecutionResult(PollCycleEvent Event, bool TransitionedOffline);
+    private readonly record struct CycleExecutionResult(
+        PollCycleEvent Event,
+        bool TransitionedOffline,
+        ModbusConnectionOfflineEvent? OfflineEvent);
 
     private readonly record struct BlockExecutionOutcome(
         bool NeedsSplit,
         bool TransitionedOffline,
         bool HadError,
         SampleQuality OfflineQuality,
-        string? ErrorDetail)
+        string? ErrorDetail,
+        SocketError? SocketErrorCode,
+        ModbusConnectionOfflineEvent? OfflineEvent)
     {
-        public static BlockExecutionOutcome Ok() => new(false, false, false, SampleQuality.Good, null);
-        public static BlockExecutionOutcome Split() => new(true, false, true, SampleQuality.Good, null);
-        public static BlockExecutionOutcome NonFatalError() => new(false, false, true, SampleQuality.Good, null);
-        public static BlockExecutionOutcome Offline(SampleQuality quality, string detail) => new(false, true, true, quality, detail);
-    }
-
-    private sealed class ReconnectTrackingConnector(
-        ITcpStreamConnector inner,
-        Action onReconnect) : ITcpStreamConnector
-    {
-        private int _hasAttemptedConnect;
-
-        public Task<ITcpConnection> ConnectAsync(TcpConnectionOptions options, CancellationToken cancellationToken = default)
-        {
-            if (Interlocked.Exchange(ref _hasAttemptedConnect, 1) != 0)
-            {
-                onReconnect();
-            }
-
-            return inner.ConnectAsync(options, cancellationToken);
-        }
+        public static BlockExecutionOutcome Ok() => new(false, false, false, SampleQuality.Good, null, null, null);
+        public static BlockExecutionOutcome Split() => new(true, false, true, SampleQuality.Good, null, null, null);
+        public static BlockExecutionOutcome NonFatalError() => new(false, false, true, SampleQuality.Good, null, null, null);
+        public static BlockExecutionOutcome Offline(
+            SampleQuality quality,
+            string detail,
+            SocketError? socketErrorCode,
+            ModbusConnectionOfflineEvent? offlineEvent) =>
+            new(false, true, true, quality, detail, socketErrorCode, offlineEvent);
     }
 }

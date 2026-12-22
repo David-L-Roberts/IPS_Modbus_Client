@@ -477,6 +477,7 @@ internal static class CliParsingHelpers
         RawWriteOutcomeKind.Timeout or RawWriteOutcomeKind.TransportError => ExitCodes.TransportError,
         RawWriteOutcomeKind.ModbusException or RawWriteOutcomeKind.ProtocolError => ExitCodes.ProtocolError,
         RawWriteOutcomeKind.VerifyMismatch => ExitCodes.VerifyMismatch,
+        RawWriteOutcomeKind.Offline => ExitCodes.TransportError,
         _ => ExitCodes.UnexpectedError,
     };
 

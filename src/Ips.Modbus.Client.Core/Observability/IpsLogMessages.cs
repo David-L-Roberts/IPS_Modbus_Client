@@ -102,6 +102,16 @@ public static partial class IpsLogMessages
         int reconnect_delay_ms);
 
     [LoggerMessage(
+        EventId = 2104,
+        Level = LogLevel.Warning,
+        Message = "Target connection unreachable at startup target={target_server} reason={reason} reconnect_delay_ms={reconnect_delay_ms}")]
+    public static partial void ModbusStartupConnectFailed(
+        ILogger logger,
+        string target_server,
+        string reason,
+        int reconnect_delay_ms);
+
+    [LoggerMessage(
         EventId = 2200,
         Level = LogLevel.Warning,
         Message = "Adaptive 0x02 fallback: splitting coalesced block {block_id} ({address_range}) on target={target_server} into single-span reads for tags=[{tags}]")]
@@ -256,4 +266,10 @@ public static partial class IpsLogMessages
         Level = LogLevel.Error,
         Message = "Failed writing --out file path={out_path}: {reason}")]
     public static partial void OutFileWriteFailed(ILogger logger, string out_path, string reason);
+
+    [LoggerMessage(
+        EventId = 5004,
+        Level = LogLevel.Warning,
+        Message = "Disabling --out file path={out_path} due to write error (polling continues): {reason}")]
+    public static partial void OutFileDisabled(ILogger logger, string out_path, string reason);
 }

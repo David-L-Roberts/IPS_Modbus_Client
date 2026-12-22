@@ -537,12 +537,7 @@ public static class SessionManifestLoader
         string fullPath,
         List<ValidationError> errors)
     {
-        var byEndpoint = enabledServers
-            .GroupBy(static s => new EndpointTuple(
-                s.ClientIp?.ToString() ?? string.Empty,
-                s.ClientPort,
-                NormalizeServerHost(s.ServerIp),
-                s.ServerPort));
+        var byEndpoint = enabledServers.GroupBy(static s => s.GetConnectionEndpointKey());
 
         foreach (var group in byEndpoint)
         {
@@ -565,7 +560,7 @@ public static class SessionManifestLoader
                         serverLines.GetValueOrDefault(member, 1),
                         "client_port",
                         endpoint.ClientPort!.Value.ToString(CultureInfo.InvariantCulture),
-                        $"Target Server '{member.Name}' pins the same endpoint ({endpoint.ClientIp}:{endpoint.ClientPort} -> {endpoint.ServerHost}:{endpoint.ServerPort}) as another enabled Target Server without share_connection: true."));
+                        $"Target Server '{member.Name}' pins the same endpoint ({endpoint.ClientIp}:{endpoint.ClientPort} -> {endpoint.NormalizedServerHost}:{endpoint.ServerPort}) as another enabled Target Server without share_connection: true."));
                 }
             }
 
@@ -589,7 +584,7 @@ public static class SessionManifestLoader
                         currentLine,
                         "server_protocol_address_id",
                         current.UnitId.ToString(CultureInfo.InvariantCulture),
-                        $"Shared Connection group for '{endpoint.ServerHost}:{endpoint.ServerPort}' has duplicate Unit ID {current.UnitId} ('{current.Name}' and '{existingServer}')."));
+                        $"Shared Connection group for '{endpoint.NormalizedServerHost}:{endpoint.ServerPort}' has duplicate Unit ID {current.UnitId} ('{current.Name}' and '{existingServer}')."));
                 }
                 else
                 {
@@ -804,11 +799,6 @@ public static class SessionManifestLoader
         return IPAddress.TryParse(text, out ipAddress!);
     }
 
-    private static string NormalizeServerHost(string serverIp) =>
-        TryParseStrictIpLiteral(serverIp, out var ip)
-            ? ip.ToString()
-            : serverIp.Trim().ToLowerInvariant();
-
     private static string ResolveRelativePath(string manifestDir, string rawPath)
     {
         var normalized = OperatingSystem.IsWindows()
@@ -953,8 +943,6 @@ public static class SessionManifestLoader
         new(fullPath, GetLine(propertyLines, jsonPath), column, value, message);
 
     private readonly record struct ContainerFrame(string Path, bool IsArray, int NextIndex);
-
-    private readonly record struct EndpointTuple(string ClientIp, int? ClientPort, string ServerHost, int ServerPort);
 
     private sealed class InheritableSettings
     {

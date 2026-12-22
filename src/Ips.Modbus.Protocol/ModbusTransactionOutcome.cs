@@ -1,4 +1,18 @@
+using System.Net.Sockets;
+
 namespace Ips.Modbus.Protocol;
+
+/// <summary>
+/// Result of an eager <see cref="ModbusTcpTransport.ConnectAsync"/> attempt.
+/// </summary>
+public readonly record struct ModbusConnectResult(
+    bool Succeeded,
+    ModbusOutcomeKind FailureKind,
+    string? ErrorMessage,
+    SocketError? SocketErrorCode)
+{
+    public static ModbusConnectResult Ok() => new(true, ModbusOutcomeKind.Success, null, null);
+}
 
 /// <summary>
 /// Discriminated transport-layer outcome returned by <see cref="IModbusTransport"/>.

@@ -11,5 +11,6 @@ public static class ExitCodes
     public const int TransportError = 3;
     public const int ProtocolError = 4;
     public const int VerifyMismatch = 5;
+    public const int DatabaseError = 6;
     public const int Interrupted = 130;
 }

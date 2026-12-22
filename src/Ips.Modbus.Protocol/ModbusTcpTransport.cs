@@ -47,6 +47,34 @@ public sealed class ModbusTcpTransport : IModbusTransport
         _nextTransactionId = initialTransactionId;
     }
 
+    public async Task<ModbusConnectResult> ConnectAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            await EnsureConnectedAsync(cancellationToken).ConfigureAwait(false);
+            return ModbusConnectResult.Ok();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (TimeoutException ex)
+        {
+            return new ModbusConnectResult(false, ModbusOutcomeKind.Timeout, ex.Message, SocketErrorCode: null);
+        }
+        catch (Exception ex) when (ex is SocketException or IOException or InvalidOperationException)
+        {
+            return new ModbusConnectResult(false, ModbusOutcomeKind.TransportError, ex.Message, ExtractSocketErrorCode(ex));
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public async Task<ModbusTransportOutcome> TransactAsync(
         byte unitId,
         ReadOnlyMemory<byte> requestPdu,

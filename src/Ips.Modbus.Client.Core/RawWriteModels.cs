@@ -25,6 +25,7 @@ public enum RawWriteOutcomeKind
     TransportError,
     ProtocolError,
     VerifyMismatch,
+    Offline,
 }
 
 /// <summary>

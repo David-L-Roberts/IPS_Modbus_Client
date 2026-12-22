@@ -1,3 +1,4 @@
+using Ips.Modbus.Client.Core.Polling;
 using Ips.Modbus.Protocol;
 
 namespace Ips.Modbus.Client.Core;
@@ -22,6 +23,57 @@ public static class RawReadService
         await using var transport = new ModbusTcpTransport(connector, request.ConnectionOptions, timeProvider, diagnosticsSink);
         await using var client = new ModbusClient(transport);
 
+        return await ExecuteOnClientAsync(request, client, sessionId: null, targetName: null, cancellationToken).ConfigureAwait(false);
+    }
+
+    public static async Task<RawReadResult> ExecuteOnConnectionAsync(
+        RawReadRequest request,
+        ManagedModbusConnection connection,
+        string? sessionId = null,
+        string? targetName = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(connection);
+
+        try
+        {
+            return await connection.ExecuteHighPriorityAsync(
+                (rawTransport, ct) =>
+                {
+                    // Do NOT dispose client: connection owns rawTransport.
+                    var client = new ModbusClient(rawTransport, timeProvider: connection.TimeProvider);
+                    return ExecuteOnClientAsync(request, client, sessionId, targetName, ct);
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (ModbusConnectionOfflineException ex)
+        {
+            var now = connection.TimeProvider.GetUtcNow();
+            var offlineDiag = new ModbusTransactionDiagnostics(
+                request.ConnectionOptions.TargetDisplay,
+                TransactionId: 0,
+                request.UnitId,
+                request.StartAddress.ReadFunctionCode,
+                ReadOnlyMemory<byte>.Empty,
+                ReadOnlyMemory<byte>.Empty,
+                TimeSpan.Zero,
+                now,
+                now,
+                ModbusOutcomeKind.TransportError,
+                ErrorMessage: ex.Message);
+            return new RawReadResult(ModbusOutcomeKind.TransportError, offlineDiag, [], ex.Message);
+        }
+    }
+
+    private static async Task<RawReadResult> ExecuteOnClientAsync(
+        RawReadRequest request,
+        ModbusClient client,
+        string? sessionId,
+        string? targetName,
+        CancellationToken cancellationToken)
+    {
+        var effectiveTarget = targetName ?? request.ConnectionOptions.TargetDisplay;
         var fc = request.StartAddress.ReadFunctionCode;
         if (fc is ModbusFunctionCode.ReadCoils or ModbusFunctionCode.ReadDiscreteInputs)
         {
@@ -41,8 +93,8 @@ public static class RawReadService
                 var itemAddress = new ModbusAddress(request.StartAddress.Area, (ushort)(request.StartAddress.Offset + i));
                 items[i] = new ReadSampleItem(
                     bitsOutcome.Diagnostics.RxTimestamp,
-                    SessionId: null,
-                    request.ConnectionOptions.TargetDisplay,
+                    sessionId,
+                    effectiveTarget,
                     request.UnitId,
                     request.Tag,
                     itemAddress.ToString(),
@@ -66,11 +118,16 @@ public static class RawReadService
             return new RawReadResult(regsOutcome.Kind, regsOutcome.Diagnostics, [], regsOutcome.ErrorMessage);
         }
 
-        var regItems = DecodeRegisterItems(request, regsOutcome.Value!, regsOutcome.Diagnostics.RxTimestamp);
+        var regItems = DecodeRegisterItems(request, regsOutcome.Value!, regsOutcome.Diagnostics.RxTimestamp, sessionId, effectiveTarget);
         return new RawReadResult(ModbusOutcomeKind.Success, regsOutcome.Diagnostics, regItems, ErrorMessage: null);
     }
 
-    private static ReadSampleItem[] DecodeRegisterItems(RawReadRequest request, ushort[] registers, DateTimeOffset timestamp)
+    private static ReadSampleItem[] DecodeRegisterItems(
+        RawReadRequest request,
+        ushort[] registers,
+        DateTimeOffset timestamp,
+        string? sessionId,
+        string effectiveTarget)
     {
         var width = RegisterWireCodec.GetRegisterWidth(request.DataType);
         var elementCount = registers.Length / width;
@@ -92,8 +149,8 @@ public static class RawReadService
 
             regItems[i] = new ReadSampleItem(
                 timestamp,
-                SessionId: null,
-                request.ConnectionOptions.TargetDisplay,
+                sessionId,
+                effectiveTarget,
                 request.UnitId,
                 request.Tag,
                 itemAddress.ToString(),

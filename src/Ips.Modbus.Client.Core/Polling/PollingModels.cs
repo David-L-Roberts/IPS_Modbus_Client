@@ -103,7 +103,9 @@ public sealed record TargetPollerOptions(
     long? MaxCycles = null,
     TimeSpan? Duration = null,
     string? SessionId = null,
-    string? SessionName = null);
+    string? SessionName = null,
+    string? TargetName = null,
+    bool ProbeInitialConnect = false);
 
 /// <summary>
 /// Samples emitted by a single executed poll cycle.
@@ -122,3 +124,20 @@ public sealed record PollRunSummary(
     long SamplesEmitted,
     long OverrunCount,
     bool CompletedByLimit);
+
+/// <summary>
+/// Poll cycle emitted by one enabled Target Server inside <see cref="SessionRunner"/>.
+/// </summary>
+public sealed record SessionPollEvent(
+    string TargetServerName,
+    PollCycleEvent Cycle);
+
+/// <summary>
+/// Aggregated outcome summary returned when <see cref="SessionRunner.RunAsync"/> terminates.
+/// </summary>
+public sealed record SessionRunSummary(
+    string SessionId,
+    string SessionName,
+    long TotalCyclesCompleted,
+    long TotalSamplesEmitted,
+    long TotalOverruns);

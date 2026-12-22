@@ -101,7 +101,8 @@ internal sealed class CsvPollOutputWriter(TextWriter outputWriter) : IPollOutput
 internal sealed class ScrollingTablePollOutputWriter(
     TextWriter outputWriter,
     bool isTagMode,
-    bool stripAnsi) : IPollOutputWriter
+    bool stripAnsi,
+    bool includeTarget = false) : IPollOutputWriter
 {
     private readonly IAnsiConsole? _ansiConsole = stripAnsi
         ? null
@@ -120,40 +121,57 @@ internal sealed class ScrollingTablePollOutputWriter(
         runPolling(
             cycle =>
             {
-                if (cycle.Samples.Count == 0)
-                {
-                    return Task.CompletedTask;
-                }
-
-                if (!_headerWritten)
-                {
-                    WriteHeader();
-                    _headerWritten = true;
-                }
-
-                foreach (var item in cycle.Samples)
-                {
-                    WriteRow(item);
-                }
-
-                outputWriter.Flush();
+                WriteSamples(cycle.Samples);
                 return Task.CompletedTask;
             },
             cancellationToken);
 
+    public void WriteSamples(IReadOnlyList<ReadSampleItem> samples)
+    {
+        if (samples.Count == 0)
+        {
+            return;
+        }
+
+        if (!_headerWritten)
+        {
+            WriteHeader();
+            _headerWritten = true;
+        }
+
+        foreach (var item in samples)
+        {
+            WriteRow(item);
+        }
+
+        outputWriter.Flush();
+    }
+
     private void WriteHeader()
     {
         var header = isTagMode
-            ? string.Format(
-                CultureInfo.InvariantCulture,
-                "{0,-13}  {1,-24}  {2,-10}  {3,-19}  {4,12}  {5,-8}  {6}",
-                "Timestamp",
-                "Tag",
-                "Address",
-                "Raw Hex",
-                "Value",
-                "Units",
-                "Quality")
+            ? includeTarget
+                ? string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0,-13}  {1,-16}  {2,-24}  {3,-10}  {4,-19}  {5,12}  {6,-8}  {7}",
+                    "Timestamp",
+                    "Target",
+                    "Tag",
+                    "Address",
+                    "Raw Hex",
+                    "Value",
+                    "Units",
+                    "Quality")
+                : string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0,-13}  {1,-24}  {2,-10}  {3,-19}  {4,12}  {5,-8}  {6}",
+                    "Timestamp",
+                    "Tag",
+                    "Address",
+                    "Raw Hex",
+                    "Value",
+                    "Units",
+                    "Quality")
             : string.Format(
                 CultureInfo.InvariantCulture,
                 "{0,-13}  {1,-10}  {2,-19}  {3,-8}  {4,12}  {5}",
@@ -184,16 +202,28 @@ internal sealed class ScrollingTablePollOutputWriter(
         var quality = PollOutputWriterFactory.FormatQuality(item);
 
         var line = isTagMode
-            ? string.Format(
-                CultureInfo.InvariantCulture,
-                "{0,-13}  {1,-24}  {2,-10}  {3,-19}  {4,12}  {5,-8}  {6}",
-                ts,
-                item.Tag ?? string.Empty,
-                item.Address,
-                rawHex,
-                value,
-                item.Units ?? string.Empty,
-                quality)
+            ? includeTarget
+                ? string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0,-13}  {1,-16}  {2,-24}  {3,-10}  {4,-19}  {5,12}  {6,-8}  {7}",
+                    ts,
+                    item.Target,
+                    item.Tag ?? string.Empty,
+                    item.Address,
+                    rawHex,
+                    value,
+                    item.Units ?? string.Empty,
+                    quality)
+                : string.Format(
+                    CultureInfo.InvariantCulture,
+                    "{0,-13}  {1,-24}  {2,-10}  {3,-19}  {4,12}  {5,-8}  {6}",
+                    ts,
+                    item.Tag ?? string.Empty,
+                    item.Address,
+                    rawHex,
+                    value,
+                    item.Units ?? string.Empty,
+                    quality)
             : string.Format(
                 CultureInfo.InvariantCulture,
                 "{0,-13}  {1,-10}  {2,-19}  {3,-8}  {4,12}  {5}",

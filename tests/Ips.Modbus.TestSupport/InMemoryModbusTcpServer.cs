@@ -206,6 +206,8 @@ public sealed class InMemoryModbusTcpServer : ITcpStreamConnector, IAsyncDisposa
 
     public Action<RecordedServerRequest>? OnRequestReceived { get; set; }
 
+    public Func<RecordedServerRequest, ScriptedServerResponse?>? ResponseSelector { get; set; }
+
     public IReadOnlyList<RecordedServerRequest> RecordedRequests
     {
         get
@@ -316,6 +318,13 @@ public sealed class InMemoryModbusTcpServer : ITcpStreamConnector, IAsyncDisposa
                 }
 
                 OnRequestReceived?.Invoke(recorded);
+
+                var selected = ResponseSelector?.Invoke(recorded);
+                if (selected is not null)
+                {
+                    await selected.ExecuteAsync(frame, serverStream, ct).ConfigureAwait(false);
+                    continue;
+                }
 
                 if (_scriptedResponses.TryDequeue(out var scripted))
                 {

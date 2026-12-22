@@ -349,6 +349,49 @@ public sealed class ModbusTcpTransportTests
         Assert.True(faulted);
     }
 
+    [Fact]
+    public async Task ConnectAsyncOpensSingleConnectionReusedBySubsequentTransactions()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 20, 13, 0, 0, TimeSpan.Zero));
+        await using var server = new InMemoryModbusTcpServer(time);
+        server.HoldingRegisters[0] = 0x1234;
+
+        await using var transport = new ModbusTcpTransport(server, new TcpConnectionOptions("10.0.1.20", 502), time);
+
+        var connectResult = await transport.ConnectAsync();
+        Assert.True(connectResult.Succeeded);
+        Assert.Equal(ModbusOutcomeKind.Success, connectResult.FailureKind);
+        Assert.Equal(1, server.ConnectionCount);
+
+        var pdu = ModbusPduCodec.EncodeReadRequest(ModbusFunctionCode.ReadHoldingRegisters, 0, 1);
+        var tx = await transport.TransactAsync(1, pdu, TimeSpan.FromSeconds(2));
+
+        Assert.True(tx.IsSuccess);
+        Assert.Equal(1, server.ConnectionCount);
+    }
+
+    [Fact]
+    public async Task ConnectAsyncClassifiesTimeoutAndSocketExceptions()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 20, 13, 0, 0, TimeSpan.Zero));
+        await using var server = new InMemoryModbusTcpServer(time);
+        server.EnqueueConnectFailure(new TimeoutException("Connect timed out."));
+        server.EnqueueConnectFailure(new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused));
+
+        await using var transport = new ModbusTcpTransport(server, new TcpConnectionOptions("10.0.1.20", 502), time);
+
+        var timeoutResult = await transport.ConnectAsync();
+        Assert.False(timeoutResult.Succeeded);
+        Assert.Equal(ModbusOutcomeKind.Timeout, timeoutResult.FailureKind);
+        Assert.Null(timeoutResult.SocketErrorCode);
+        Assert.Contains("timed out", timeoutResult.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+
+        var socketResult = await transport.ConnectAsync();
+        Assert.False(socketResult.Succeeded);
+        Assert.Equal(ModbusOutcomeKind.TransportError, socketResult.FailureKind);
+        Assert.Equal(System.Net.Sockets.SocketError.ConnectionRefused, socketResult.SocketErrorCode);
+    }
+
     private sealed class SingleStreamConnector(Stream stream, Action onFault) : ITcpStreamConnector
     {
         public Task<ITcpConnection> ConnectAsync(TcpConnectionOptions options, CancellationToken cancellationToken = default) =>

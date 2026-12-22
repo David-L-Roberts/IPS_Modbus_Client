@@ -222,7 +222,7 @@ public sealed class TargetPollerTests
         var resource = IpsResourceInfo.Create(time, sessionId: null);
         using var telemetry = new IpsTelemetry(resource);
         using var metrics = new TestMetricCollector(meterFilter: telemetry.Meter);
-        using var activities = new TestActivityCollector(IpsTelemetry.InstrumentationScopeName);
+        using var activities = new TestActivityCollector(filter: a => Equals(a.Source, telemetry.ActivitySource));
 
         PollTagSpec[] tags =
         [
