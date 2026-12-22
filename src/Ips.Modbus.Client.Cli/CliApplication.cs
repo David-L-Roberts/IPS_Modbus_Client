@@ -17,13 +17,30 @@ public sealed record CliRuntimeContext(
     string? BaseDirectory = null,
     Action<IObservabilityBuilder>? ConfigureObservability = null,
     bool IsInputRedirected = true,
-    TextReader? InputReader = null)
+    TextReader? InputReader = null,
+    Func<string, string?, bool, (OutFileHandle? Handle, string? Error)>? OpenOutFile = null)
 {
     internal Func<string, string?> EffectiveGetEnvironmentVariable =>
         GetEnvironmentVariable ?? (static _ => null);
 
     internal string? GetNoColorValue() =>
         EffectiveGetEnvironmentVariable("NO_COLOR") ?? NoColorEnv;
+
+    internal bool TryOpenOutFile(
+        string outPath,
+        string? outFormatText,
+        bool overwrite,
+        out OutFileHandle? handle,
+        out string? error)
+    {
+        if (OpenOutFile is not null)
+        {
+            (handle, error) = OpenOutFile(outPath, outFormatText, overwrite);
+            return handle is not null && error is null;
+        }
+
+        return OutFileHandle.TryOpen(outPath, outFormatText, overwrite, TimeProvider, out handle, out error);
+    }
 }
 
 /// <summary>
@@ -205,6 +222,7 @@ public static class CliApplication
 
         root.Subcommands.Add(ReadCommandBuilder.Build(globalOptions, runtime));
         root.Subcommands.Add(WriteCommandBuilder.Build(globalOptions, runtime));
+        root.Subcommands.Add(PollCommandBuilder.Build(globalOptions, runtime));
         root.Subcommands.Add(ValidateCommandBuilder.Build(globalOptions, runtime));
         root.Subcommands.Add(BenchCommandBuilder.Build(globalOptions, runtime));
         return root;

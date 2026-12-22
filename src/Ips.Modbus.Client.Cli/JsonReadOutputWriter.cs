@@ -46,12 +46,23 @@ public static class JsonReadOutputWriter
         ArgumentNullException.ThrowIfNull(outputWriter);
         ArgumentNullException.ThrowIfNull(result);
 
-        foreach (var item in result.Items)
+        WriteSamplesNdjson(outputWriter, result.Items, flush: true);
+    }
+
+    public static void WriteSamplesNdjson(TextWriter outputWriter, IReadOnlyList<ReadSampleItem> items, bool flush = true)
+    {
+        ArgumentNullException.ThrowIfNull(outputWriter);
+        ArgumentNullException.ThrowIfNull(items);
+
+        foreach (var item in items)
         {
             outputWriter.WriteLine(JsonSerializer.Serialize(ToSampleDto(item), SerializerOptions));
         }
 
-        outputWriter.Flush();
+        if (flush)
+        {
+            outputWriter.Flush();
+        }
     }
 
     private static SampleRecordDto ToSampleDto(ReadSampleItem item) => new(

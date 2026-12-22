@@ -124,6 +124,73 @@ public sealed class IpsTelemetry : IDisposable
     public void SetDbReplayActiveObserver(Func<int> observer) =>
         _dbReplayActiveObserver = observer ?? throw new ArgumentNullException(nameof(observer));
 
+    public Activity? StartModbusPollCycleActivity(
+        string targetServer,
+        byte unitId,
+        long tickIndex,
+        int blockCount,
+        string? sessionId = null,
+        string? sessionName = null)
+    {
+        var activity = ActivitySource.StartActivity(
+            IpsActivityNames.ModbusPollCycle,
+            ActivityKind.Internal);
+
+        if (activity is null)
+        {
+            return null;
+        }
+
+        var (serverAddress, serverPort) = SplitTarget(targetServer);
+        activity.SetTag(IpsTelemetryAttributes.TargetServer, targetServer);
+        activity.SetTag(IpsTelemetryAttributes.ServerAddress, serverAddress);
+        if (serverPort is not null)
+        {
+            activity.SetTag(IpsTelemetryAttributes.ServerPort, serverPort.Value);
+        }
+
+        activity.SetTag(IpsTelemetryAttributes.UnitId, unitId);
+        activity.SetTag("poll_tick", tickIndex);
+        activity.SetTag("block_count", blockCount);
+
+        if (!string.IsNullOrEmpty(sessionId))
+        {
+            activity.SetTag(IpsTelemetryAttributes.SessionId, sessionId);
+        }
+
+        if (!string.IsNullOrEmpty(sessionName))
+        {
+            activity.SetTag(IpsTelemetryAttributes.SessionName, sessionName);
+        }
+
+        return activity;
+    }
+
+    public void CompleteModbusPollCycleActivity(
+        Activity? activity,
+        bool succeeded,
+        int samplesEmitted,
+        string outcome,
+        string? errorMessage = null)
+    {
+        if (activity is null)
+        {
+            return;
+        }
+
+        activity.SetTag("samples_emitted", samplesEmitted);
+        activity.SetTag(IpsTelemetryAttributes.Outcome, outcome);
+
+        if (succeeded)
+        {
+            activity.SetStatus(ActivityStatusCode.Ok);
+        }
+        else
+        {
+            activity.SetStatus(ActivityStatusCode.Error, _redactor.Redact(errorMessage ?? outcome));
+        }
+    }
+
     public Activity? StartModbusTransactionActivity(
         ModbusTransactionDiagnostics diagnostics,
         string? sessionId = null,

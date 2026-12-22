@@ -1,4 +1,5 @@
 using System.Text;
+using Ips.Modbus.Client.Core;
 using Ips.Modbus.Client.Core.Bench;
 
 namespace Ips.Modbus.Client.Cli;
@@ -13,22 +14,37 @@ public enum DataStreamOutFormat
 }
 
 /// <summary>
-/// Pre-flight validated and opened <c>--out</c> file handle. For <c>bench</c>, nothing is written
-/// during measurement so disk I/O never skews latency; only the final summary record is flushed at completion.
+/// Pre-flight validated and opened <c>--out</c> file handle supporting canonical sample streaming
+/// (<c>read</c>, <c>poll</c>, <c>run</c>) and summary-only output (<c>bench</c>) (spec §7.4).
 /// </summary>
 public sealed class OutFileHandle : IDisposable
 {
-    private readonly StreamWriter _writer;
+    private static readonly TimeSpan MaxFlushInterval = TimeSpan.FromSeconds(1);
+
+    private readonly TextWriter _writer;
     private readonly bool _overwrite;
+    private readonly TimeProvider _timeProvider;
+    private bool _hasTruncated;
+    private bool _csvHeaderWritten;
+    private long _lastFlushTimestamp;
     private bool _disposed;
 
-    private OutFileHandle(string path, DataStreamOutFormat format, bool isEmptyAtOpen, bool overwrite, StreamWriter writer)
+    private OutFileHandle(
+        string path,
+        DataStreamOutFormat format,
+        bool isEmptyAtOpen,
+        bool overwrite,
+        TextWriter writer,
+        TimeProvider timeProvider)
     {
         Path = path;
         Format = format;
         IsEmptyAtOpen = isEmptyAtOpen;
         _overwrite = overwrite;
         _writer = writer;
+        _timeProvider = timeProvider;
+        _csvHeaderWritten = !isEmptyAtOpen;
+        _lastFlushTimestamp = timeProvider.GetTimestamp();
     }
 
     public string Path { get; }
@@ -37,10 +53,32 @@ public sealed class OutFileHandle : IDisposable
 
     public bool IsEmptyAtOpen { get; }
 
+    public static OutFileHandle CreateForWriter(
+        string path,
+        DataStreamOutFormat format,
+        bool isEmptyAtOpen,
+        bool overwrite,
+        TextWriter writer,
+        TimeProvider? timeProvider = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(writer);
+        return new OutFileHandle(path, format, isEmptyAtOpen, overwrite, writer, timeProvider ?? TimeProvider.System);
+    }
+
     public static bool TryOpen(
         string outPath,
         string? outFormatText,
         bool overwrite,
+        out OutFileHandle? handle,
+        out string? error) =>
+        TryOpen(outPath, outFormatText, overwrite, timeProvider: null, out handle, out error);
+
+    public static bool TryOpen(
+        string outPath,
+        string? outFormatText,
+        bool overwrite,
+        TimeProvider? timeProvider,
         out OutFileHandle? handle,
         out string? error)
     {
@@ -61,12 +99,12 @@ public sealed class OutFileHandle : IDisposable
         try
         {
             // Avoid truncating an existing file during pre-flight when --out-overwrite is set;
-            // truncation happens only once the benchmark finishes and writes the final summary.
+            // truncation happens only once the first write occurs.
             var mode = overwrite ? FileMode.OpenOrCreate : FileMode.Append;
             var stream = new FileStream(trimmedPath, mode, FileAccess.Write, FileShare.Read);
             var isEmpty = overwrite || stream.Length == 0;
             var writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-            handle = new OutFileHandle(trimmedPath, format, isEmpty, overwrite, writer);
+            handle = new OutFileHandle(trimmedPath, format, isEmpty, overwrite, writer, timeProvider ?? TimeProvider.System);
             error = null;
             return true;
         }
@@ -77,16 +115,42 @@ public sealed class OutFileHandle : IDisposable
         }
     }
 
+    public void WriteSamples(IReadOnlyList<ReadSampleItem> samples, bool flush = true)
+    {
+        ArgumentNullException.ThrowIfNull(samples);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (samples.Count == 0)
+        {
+            MaybeFlush(flush);
+            return;
+        }
+
+        EnsureTruncatedIfNeeded();
+
+        switch (Format)
+        {
+            case DataStreamOutFormat.Ndjson:
+                JsonReadOutputWriter.WriteSamplesNdjson(_writer, samples, flush: false);
+                break;
+            case DataStreamOutFormat.Csv:
+                var includeHeader = !_csvHeaderWritten;
+                CsvReadOutputWriter.WriteSamples(_writer, samples, includeHeader, flush: false);
+                _csvHeaderWritten = true;
+                break;
+            default:
+                throw new InvalidOperationException($"Unsupported --out format '{Format}'.");
+        }
+
+        MaybeFlush(flush);
+    }
+
     public void WriteBenchSummary(BenchResult result)
     {
         ArgumentNullException.ThrowIfNull(result);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        if (_overwrite)
-        {
-            _writer.BaseStream.SetLength(0);
-            _writer.BaseStream.Position = 0;
-        }
+        EnsureTruncatedIfNeeded();
 
         switch (Format)
         {
@@ -99,6 +163,15 @@ public sealed class OutFileHandle : IDisposable
             default:
                 throw new InvalidOperationException($"Unsupported --out format '{Format}'.");
         }
+
+        _lastFlushTimestamp = _timeProvider.GetTimestamp();
+    }
+
+    public void Flush()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _writer.Flush();
+        _lastFlushTimestamp = _timeProvider.GetTimestamp();
     }
 
     public void Dispose()
@@ -110,6 +183,32 @@ public sealed class OutFileHandle : IDisposable
 
         _disposed = true;
         _writer.Dispose();
+    }
+
+    private void EnsureTruncatedIfNeeded()
+    {
+        if (!_overwrite || _hasTruncated)
+        {
+            return;
+        }
+
+        _hasTruncated = true;
+        if (_writer is StreamWriter streamWriter && streamWriter.BaseStream.CanSeek)
+        {
+            streamWriter.BaseStream.SetLength(0);
+            streamWriter.BaseStream.Position = 0;
+        }
+
+        _csvHeaderWritten = false;
+    }
+
+    private void MaybeFlush(bool forceFlush)
+    {
+        if (forceFlush || _timeProvider.GetElapsedTime(_lastFlushTimestamp) >= MaxFlushInterval)
+        {
+            _writer.Flush();
+            _lastFlushTimestamp = _timeProvider.GetTimestamp();
+        }
     }
 
     private static bool TryResolveFormat(

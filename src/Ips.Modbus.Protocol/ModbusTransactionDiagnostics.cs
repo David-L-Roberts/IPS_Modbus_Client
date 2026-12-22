@@ -1,3 +1,5 @@
+using System.Net.Sockets;
+
 namespace Ips.Modbus.Protocol;
 
 /// <summary>
@@ -15,4 +17,5 @@ public sealed record ModbusTransactionDiagnostics(
     DateTimeOffset RxTimestamp,
     ModbusOutcomeKind Outcome,
     ModbusExceptionCode? ExceptionCode = null,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    SocketError? SocketErrorCode = null);

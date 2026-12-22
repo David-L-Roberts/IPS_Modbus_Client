@@ -67,6 +67,73 @@ public static partial class IpsLogMessages
     public static partial void ModbusConnectionChanged(ILogger logger, string target_server, string state);
 
     [LoggerMessage(
+        EventId = 2101,
+        Level = LogLevel.Debug,
+        Message = "Modbus retry {attempt}/{max_retries} target={target_server} uid={unit_id} fc={function_code} outcome={outcome} reason={reason}")]
+    public static partial void ModbusTransactionRetry(
+        ILogger logger,
+        string target_server,
+        byte unit_id,
+        string function_code,
+        int attempt,
+        int max_retries,
+        string outcome,
+        string reason);
+
+    [LoggerMessage(
+        EventId = 2102,
+        Level = LogLevel.Warning,
+        Message = "Pinned client_port={client_port} unavailable connecting to target={target_server} (likely TCP TIME_WAIT lockout); retrying in {reconnect_delay_ms}ms: {reason}")]
+    public static partial void ModbusPinnedPortAddressInUse(
+        ILogger logger,
+        string target_server,
+        int client_port,
+        int reconnect_delay_ms,
+        string reason);
+
+    [LoggerMessage(
+        EventId = 2103,
+        Level = LogLevel.Warning,
+        Message = "Modbus target Offline target={target_server} reason={reason} reconnect_delay_ms={reconnect_delay_ms}")]
+    public static partial void ModbusTargetOffline(
+        ILogger logger,
+        string target_server,
+        string reason,
+        int reconnect_delay_ms);
+
+    [LoggerMessage(
+        EventId = 2200,
+        Level = LogLevel.Warning,
+        Message = "Adaptive 0x02 fallback: splitting coalesced block {block_id} ({address_range}) on target={target_server} into single-span reads for tags=[{tags}]")]
+    public static partial void ModbusPollFallback(
+        ILogger logger,
+        string target_server,
+        string block_id,
+        string address_range,
+        string tags);
+
+    [LoggerMessage(
+        EventId = 2201,
+        Level = LogLevel.Warning,
+        Message = "Poll cycle overrun target={target_server} cycle_ms={cycle_ms:F1} period_ms={period_ms} skipped_ticks={skipped_ticks}")]
+    public static partial void ModbusPollOverrun(
+        ILogger logger,
+        string target_server,
+        double cycle_ms,
+        int period_ms,
+        long skipped_ticks);
+
+    [LoggerMessage(
+        EventId = 2202,
+        Level = LogLevel.Debug,
+        Message = "Coalescing plan built target={target_server} tags={tag_count} blocks={block_count}")]
+    public static partial void ModbusCoalescingPlanBuilt(
+        ILogger logger,
+        string target_server,
+        int tag_count,
+        int block_count);
+
+    [LoggerMessage(
         EventId = 3000,
         Level = LogLevel.Information,
         Message = "Modbus write executed target={target_server} uid={unit_id} tag={tag_name} address={address} fc={function_code} outcome={outcome} rtt={rtt_ms:F2}ms raw={raw_hex}")]
@@ -183,4 +250,10 @@ public static partial class IpsLogMessages
         Level = LogLevel.Warning,
         Message = "Dropped {dropped_count} log entries due to bounded queue overflow.")]
     public static partial void LogEntriesDropped(ILogger logger, long dropped_count);
+
+    [LoggerMessage(
+        EventId = 5003,
+        Level = LogLevel.Error,
+        Message = "Failed writing --out file path={out_path}: {reason}")]
+    public static partial void OutFileWriteFailed(ILogger logger, string out_path, string reason);
 }

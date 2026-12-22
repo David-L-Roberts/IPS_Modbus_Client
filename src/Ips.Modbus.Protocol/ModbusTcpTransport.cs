@@ -105,7 +105,8 @@ public sealed class ModbusTcpTransport : IModbusTransport
                     ReadOnlyMemory<byte>.Empty,
                     connectStartTimestamp,
                     connectTxTimestamp,
-                    errorMessage: ex.Message);
+                    errorMessage: ex.Message,
+                    socketErrorCode: ExtractSocketErrorCode(ex));
             }
 
             await EnforceInterFrameDelayAsync(cancellationToken).ConfigureAwait(false);
@@ -300,7 +301,8 @@ public sealed class ModbusTcpTransport : IModbusTransport
                     rxBuffer.WrittenMemory,
                     startTimestamp,
                     txTimestamp,
-                    errorMessage: ex.Message);
+                    errorMessage: ex.Message,
+                    socketErrorCode: ExtractSocketErrorCode(ex));
             }
         }
         finally
@@ -390,7 +392,8 @@ public sealed class ModbusTcpTransport : IModbusTransport
         DateTimeOffset txTimestamp,
         ReadOnlyMemory<byte> responsePdu = default,
         ModbusExceptionCode? exceptionCode = null,
-        string? errorMessage = null)
+        string? errorMessage = null,
+        SocketError? socketErrorCode = null)
     {
         var endTimestamp = _timeProvider.GetTimestamp();
         var rtt = _timeProvider.GetElapsedTime(startTimestamp, endTimestamp);
@@ -413,7 +416,8 @@ public sealed class ModbusTcpTransport : IModbusTransport
             rxTimestamp,
             kind,
             exceptionCode,
-            errorMessage);
+            errorMessage,
+            socketErrorCode);
 
         _diagnosticsSink.OnTransactionCompleted(diagnostics);
 
@@ -446,6 +450,11 @@ public sealed class ModbusTcpTransport : IModbusTransport
             await connection.DisposeAsync().ConfigureAwait(false);
         }
     }
+
+    private static SocketError? ExtractSocketErrorCode(Exception ex) =>
+        ex is SocketException se
+            ? se.SocketErrorCode
+            : (ex.InnerException as SocketException)?.SocketErrorCode;
 
     private static (ushort TransactionId, ushort ProtocolId, ushort Length, byte UnitId) ParseMbapHeader(ReadOnlySpan<byte> header) =>
         (

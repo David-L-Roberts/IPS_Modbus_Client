@@ -22,7 +22,12 @@ public static class IpsEventIds
     public static readonly EventId ModbusTransactionCompleted = new(2000, nameof(ModbusTransactionCompleted));
     public static readonly EventId ModbusTransactionFailed = new(2001, nameof(ModbusTransactionFailed));
     public static readonly EventId ModbusConnectionChanged = new(2100, nameof(ModbusConnectionChanged));
+    public static readonly EventId ModbusTransactionRetry = new(2101, nameof(ModbusTransactionRetry));
+    public static readonly EventId ModbusPinnedPortAddressInUse = new(2102, nameof(ModbusPinnedPortAddressInUse));
+    public static readonly EventId ModbusTargetOffline = new(2103, nameof(ModbusTargetOffline));
     public static readonly EventId ModbusPollFallback = new(2200, nameof(ModbusPollFallback));
+    public static readonly EventId ModbusPollOverrun = new(2201, nameof(ModbusPollOverrun));
+    public static readonly EventId ModbusCoalescingPlanBuilt = new(2202, nameof(ModbusCoalescingPlanBuilt));
 
     // 3000–3999: Writes / Verify / Safety
     public static readonly EventId WriteExecuted = new(3000, nameof(WriteExecuted));
@@ -42,5 +47,6 @@ public static class IpsEventIds
     public static readonly EventId FileLoggingStarted = new(5000, nameof(FileLoggingStarted));
     public static readonly EventId FileLoggingDisabled = new(5001, nameof(FileLoggingDisabled));
     public static readonly EventId LogEntriesDropped = new(5002, nameof(LogEntriesDropped));
+    public static readonly EventId OutFileWriteFailed = new(5003, nameof(OutFileWriteFailed));
     public static readonly EventId HexDumpMirrored = new(5010, nameof(HexDumpMirrored));
 }

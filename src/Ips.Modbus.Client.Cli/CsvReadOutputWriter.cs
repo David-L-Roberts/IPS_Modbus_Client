@@ -16,28 +16,65 @@ public static class CsvReadOutputWriter
         ArgumentNullException.ThrowIfNull(outputWriter);
         ArgumentNullException.ThrowIfNull(result);
 
-        outputWriter.WriteLine(Header);
-        foreach (var item in result.Items)
-        {
-            string[] fields =
-            [
-                CliOutputFormatting.FormatUtcTimestamp(item.Timestamp),
-                item.SessionId ?? string.Empty,
-                item.Target,
-                item.UnitId.ToString(CultureInfo.InvariantCulture),
-                item.Tag ?? string.Empty,
-                item.Address,
-                item.DataType,
-                item.RawHex ?? string.Empty,
-                item.Value?.ToInvariantString() ?? string.Empty,
-                item.Units ?? string.Empty,
-                item.Quality.ToString(),
-                item.QualityDetail ?? string.Empty,
-            ];
+        WriteSamples(outputWriter, result.Items, includeHeader: true, flush: true);
+    }
 
-            outputWriter.WriteLine(string.Join(',', fields.Select(CliParsingHelpers.EscapeCsvField)));
+    public static void WriteHeader(TextWriter outputWriter, bool flush = false)
+    {
+        ArgumentNullException.ThrowIfNull(outputWriter);
+        outputWriter.WriteLine(Header);
+        if (flush)
+        {
+            outputWriter.Flush();
+        }
+    }
+
+    public static void WriteSamples(
+        TextWriter outputWriter,
+        IReadOnlyList<ReadSampleItem> items,
+        bool includeHeader,
+        bool flush = true)
+    {
+        ArgumentNullException.ThrowIfNull(outputWriter);
+        ArgumentNullException.ThrowIfNull(items);
+
+        if (includeHeader)
+        {
+            outputWriter.WriteLine(Header);
         }
 
-        outputWriter.Flush();
+        foreach (var item in items)
+        {
+            WriteSampleRow(outputWriter, item);
+        }
+
+        if (flush)
+        {
+            outputWriter.Flush();
+        }
+    }
+
+    public static void WriteSampleRow(TextWriter outputWriter, ReadSampleItem item)
+    {
+        ArgumentNullException.ThrowIfNull(outputWriter);
+        ArgumentNullException.ThrowIfNull(item);
+
+        string[] fields =
+        [
+            CliOutputFormatting.FormatUtcTimestamp(item.Timestamp),
+            item.SessionId ?? string.Empty,
+            item.Target,
+            item.UnitId.ToString(CultureInfo.InvariantCulture),
+            item.Tag ?? string.Empty,
+            item.Address,
+            item.DataType,
+            item.RawHex ?? string.Empty,
+            item.Value?.ToInvariantString() ?? string.Empty,
+            item.Units ?? string.Empty,
+            item.Quality.ToString(),
+            item.QualityDetail ?? string.Empty,
+        ];
+
+        outputWriter.WriteLine(string.Join(',', fields.Select(CliParsingHelpers.EscapeCsvField)));
     }
 }
