@@ -25,7 +25,9 @@ public sealed record CliRuntimeContext(
     Func<IReplCompletionProvider, IReplLineReader>? CreateReplLineReader = null,
     Action<Func<bool>?>? SetInteractiveCancelHandler = null,
     Func<DatabaseOptions, ILogger, SecretRedactor, ISchemaMigrator>? CreateSchemaMigrator = null,
-    Func<DatabaseOptions, ILogger, SecretRedactor, ITagHistoryRepository>? CreateTagHistoryRepository = null)
+    Func<DatabaseOptions, ILogger, SecretRedactor, ITagHistoryRepository>? CreateTagHistoryRepository = null,
+    Func<DatabaseOptions, ISampleSpool>? CreateSampleSpool = null,
+    CancellationToken ForceAbortToken = default)
 {
     internal Func<string, string?> EffectiveGetEnvironmentVariable =>
         GetEnvironmentVariable ?? (static _ => null);

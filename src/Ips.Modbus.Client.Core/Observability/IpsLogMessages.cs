@@ -298,6 +298,110 @@ public static partial class IpsLogMessages
     public static partial void DbMigrationLog(ILogger logger, string message);
 
     [LoggerMessage(
+        EventId = 4010,
+        Level = LogLevel.Warning,
+        Message = "Database status summary db_state={db_state} buffered_samples={buffered_samples} buffered_writes={buffered_writes} spool_bytes={spool_bytes} dropped_overflow={dropped_overflow} dropped_permanent={dropped_permanent}")]
+    public static partial void DbOutageStatusSummary(
+        ILogger logger,
+        string db_state,
+        long buffered_samples,
+        long buffered_writes,
+        long spool_bytes,
+        long dropped_overflow,
+        long dropped_permanent);
+
+    [LoggerMessage(
+        EventId = 4011,
+        Level = LogLevel.Error,
+        Message = "Database resource pressure alert sql_state={sql_state}: {reason}")]
+    public static partial void DbResourcePressureAlert(ILogger logger, string sql_state, string reason);
+
+    [LoggerMessage(
+        EventId = 4012,
+        Level = LogLevel.Error,
+        Message = "Database permanent data/constraint error sql_state={sql_state} record_kind={record_kind} dropped_count={dropped_count}: {reason}")]
+    public static partial void DbPermanentDataError(
+        ILogger logger,
+        string sql_state,
+        string record_kind,
+        int dropped_count,
+        string reason);
+
+    [LoggerMessage(
+        EventId = 4013,
+        Level = LogLevel.Warning,
+        Message = "Outage Spool cap reached; evicted oldest segment(s) session_id={session_id} evicted_segments={evicted_segments} evicted_samples={evicted_samples} evicted_writes={evicted_writes} spool_bytes={spool_bytes}")]
+    public static partial void DbSpoolSegmentEvicted(
+        ILogger logger,
+        string session_id,
+        int evicted_segments,
+        long evicted_samples,
+        long evicted_writes,
+        long spool_bytes);
+
+    [LoggerMessage(
+        EventId = 4014,
+        Level = LogLevel.Error,
+        Message = "Outage Spool disk I/O error; falling back to in-memory drop-oldest ring buffer session_id={session_id}: {reason}")]
+    public static partial void DbSpoolDiskErrorFallback(ILogger logger, string session_id, string reason);
+
+    [LoggerMessage(
+        EventId = 4015,
+        Level = LogLevel.Information,
+        Message = "Database shutdown summary session_id={session_id} db_state={db_state} samples_flushed={samples_flushed} writes_flushed={writes_flushed} samples_spooled={samples_spooled} writes_spooled={writes_spooled} samples_dropped_overflow={samples_dropped_overflow} samples_dropped_permanent={samples_dropped_permanent} writes_dropped_overflow={writes_dropped_overflow} writes_dropped_permanent={writes_dropped_permanent}")]
+    public static partial void DbShutdownSummary(
+        ILogger logger,
+        string session_id,
+        string db_state,
+        long samples_flushed,
+        long writes_flushed,
+        long samples_spooled,
+        long writes_spooled,
+        long samples_dropped_overflow,
+        long samples_dropped_permanent,
+        long writes_dropped_overflow,
+        long writes_dropped_permanent);
+
+    [LoggerMessage(
+        EventId = 4016,
+        Level = LogLevel.Warning,
+        Message = "Unflushed data preserved in Outage Spool session_id={session_id} path={spool_path}. Run: ipsModbusClient db replay --spool-dir \"{spool_dir}\"")]
+    public static partial void DbShutdownSpooledNotice(
+        ILogger logger,
+        string session_id,
+        string spool_path,
+        string spool_dir);
+
+    [LoggerMessage(
+        EventId = 4100,
+        Level = LogLevel.Information,
+        Message = "Replayed Outage Spool segment session_id={session_id} segment_name={segment_name} record_kind={record_kind} rows_replayed={rows_replayed}")]
+    public static partial void DbReplaySegmentCompleted(
+        ILogger logger,
+        string session_id,
+        string segment_name,
+        string record_kind,
+        long rows_replayed);
+
+    [LoggerMessage(
+        EventId = 4101,
+        Level = LogLevel.Information,
+        Message = "Completed Outage Spool replay for session_id={session_id} session_name={session_name} segments_replayed={segments_replayed} samples_replayed={samples_replayed} writes_replayed={writes_replayed}")]
+    public static partial void DbReplaySessionCompleted(
+        ILogger logger,
+        string session_id,
+        string session_name,
+        int segments_replayed,
+        long samples_replayed,
+        long writes_replayed);
+
+    [LoggerMessage(
+        EventId = 4102,
+        Level = LogLevel.Error,
+        Message = "Outage Spool replay failed session_id={session_id}: {reason}")]
+    public static partial void DbReplayFailed(ILogger logger, string session_id, string reason);
+
+    [LoggerMessage(
         EventId = 5000,
         Level = LogLevel.Information,
         Message = "File logging started path={log_path} format={log_format}")]

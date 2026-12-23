@@ -8,7 +8,23 @@ internal static class Program
     public static async Task<int> Main(string[] args)
     {
         using var cts = new CancellationTokenSource();
+        using var forceAbortCts = new CancellationTokenSource();
+        var cancelCount = 0;
         Func<bool>? interactiveCancelHandler = null;
+
+        void SignalCancel()
+        {
+            var count = Interlocked.Increment(ref cancelCount);
+            if (count == 1)
+            {
+                cts.Cancel();
+            }
+            else
+            {
+                // Second Ctrl+C / SIGTERM aborts waiting on TimescaleDB shutdown flush immediately (spec §6.5).
+                forceAbortCts.Cancel();
+            }
+        }
 
         void CancelHandler(object? _, ConsoleCancelEventArgs e)
         {
@@ -19,14 +35,14 @@ internal static class Program
                 return;
             }
 
-            cts.Cancel();
+            SignalCancel();
         }
 
         Console.CancelKeyPress += CancelHandler;
         using var sigTerm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, context =>
         {
             context.Cancel = true;
-            cts.Cancel();
+            SignalCancel();
         });
 
         try
@@ -44,7 +60,8 @@ internal static class Program
                 Console.In,
                 OpenOutFile: null,
                 CreateReplLineReader: null,
-                SetInteractiveCancelHandler: handler => Volatile.Write(ref interactiveCancelHandler, handler));
+                SetInteractiveCancelHandler: handler => Volatile.Write(ref interactiveCancelHandler, handler),
+                ForceAbortToken: forceAbortCts.Token);
 
             return await CliApplication.RunAsync(args, Console.Out, Console.Error, runtime, cts.Token)
                 .ConfigureAwait(false);

@@ -169,40 +169,25 @@ internal static class RunCommandBuilder
             ITagHistoryRepository? repository = null;
             TagHistoryWriter? writer = null;
             TagHistoryFilter? historyFilter = null;
+            Exception? fatalDbFailure = null;
+            using var runCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
             if (resolvedDbOptions is not null)
             {
+                ISchemaMigrator? migrator = null;
                 if (!resolvedDbOptions.NoAutoMigrate)
                 {
-                    var migrator = runtime.CreateSchemaMigrator is not null
+                    migrator = runtime.CreateSchemaMigrator is not null
                         ? runtime.CreateSchemaMigrator(resolvedDbOptions, obs.CommandLogger, obs.Redactor)
                         : new DbUpSchemaMigrator(obs.CommandLogger, obs.Redactor);
+                }
 
-                    SchemaMigrationResult migration;
-                    try
-                    {
-                        migration = await migrator.MigrateAsync(resolvedDbOptions, ct).ConfigureAwait(false);
-                    }
-                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                    {
-                        return ExitCodes.Success;
-                    }
-                    catch (Exception ex)
-                    {
-                        var redacted = obs.Redactor.Redact(ex.Message);
-                        IpsLogMessages.DbMigrationFailed(obs.CommandLogger, redacted);
-                        errorWriter.WriteLine($"Error: Database migration failed: {redacted}");
-                        errorWriter.Flush();
-                        return ExitCodes.DatabaseError;
-                    }
-
-                    if (!migration.Succeeded)
-                    {
-                        var redacted = obs.Redactor.Redact(migration.ErrorMessage ?? "Unknown migration error.");
-                        errorWriter.WriteLine($"Error: Database migration failed: {redacted}");
-                        errorWriter.Flush();
-                        return ExitCodes.DatabaseError;
-                    }
+                ISampleSpool? spool = null;
+                if (resolvedDbOptions.SpoolMaxMb > 0)
+                {
+                    spool = runtime.CreateSampleSpool is not null
+                        ? runtime.CreateSampleSpool(resolvedDbOptions)
+                        : new NdjsonSampleSpool(resolvedDbOptions);
                 }
 
                 var catalog = SessionTagCatalog.BuildFromManifest(sessionGuid, manifest);
@@ -226,7 +211,20 @@ internal static class RunCommandBuilder
                     runtime.TimeProvider,
                     obs.Telemetry,
                     obs.CommandLogger,
-                    obs.Redactor);
+                    obs.Redactor,
+                    spool,
+                    migrator);
+                writer.FatalFailure += ex =>
+                {
+                    Interlocked.CompareExchange(ref fatalDbFailure, ex, null);
+                    try
+                    {
+                        runCts.Cancel();
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                    }
+                };
 
                 try
                 {
@@ -262,7 +260,7 @@ internal static class RunCommandBuilder
                 IpsLogMessages.CliValidationFailed(obs.CommandLogger, redactedOutError);
                 errorWriter.WriteLine($"Error: {redactedOutError}");
                 errorWriter.Flush();
-                await CompleteAndDisposeAsync(writer, repository, resolvedDbOptions, SessionStatus.Failed, runtime.TimeProvider, obs).ConfigureAwait(false);
+                await CompleteAndDisposeAsync(writer, repository, resolvedDbOptions, SessionStatus.Failed, runtime, obs).ConfigureAwait(false);
                 return ExitCodes.ValidationError;
             }
 
@@ -310,13 +308,24 @@ internal static class RunCommandBuilder
 
                         return Task.CompletedTask;
                     },
-                    ct).ConfigureAwait(false);
+                    runCts.Token).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            catch (OperationCanceledException) when (runCts.IsCancellationRequested)
             {
-                // Spec §7.5: clean SIGINT/SIGTERM stop of continuous run exits 0.
-                finalStatus = SessionStatus.Completed;
-                exitCode = ExitCodes.Success;
+                if (Volatile.Read(ref fatalDbFailure) is { } fatalEx)
+                {
+                    finalStatus = SessionStatus.Failed;
+                    var redacted = obs.Redactor.Redact(fatalEx.Message);
+                    errorWriter.WriteLine($"Error: Fatal database error: {redacted}");
+                    errorWriter.Flush();
+                    exitCode = ExitCodes.DatabaseError;
+                }
+                else
+                {
+                    // Spec §7.5: clean SIGINT/SIGTERM stop of continuous run exits 0.
+                    finalStatus = SessionStatus.Completed;
+                    exitCode = ExitCodes.Success;
+                }
             }
             catch (Exception ex)
             {
@@ -331,7 +340,7 @@ internal static class RunCommandBuilder
             {
                 if (writer is not null)
                 {
-                    var completeExit = await CompleteAndDisposeAsync(writer, repository, resolvedDbOptions, finalStatus, runtime.TimeProvider, obs)
+                    var completeExit = await CompleteAndDisposeAsync(writer, repository, resolvedDbOptions, finalStatus, runtime, obs)
                         .ConfigureAwait(false);
                     if (completeExit != ExitCodes.Success && exitCode == ExitCodes.Success)
                     {
@@ -353,14 +362,15 @@ internal static class RunCommandBuilder
         ITagHistoryRepository? repository,
         DatabaseOptions? dbOptions,
         string finalStatus,
-        TimeProvider timeProvider,
+        CliRuntimeContext runtime,
         ObservabilityRuntime obs)
     {
         var exitCode = ExitCodes.Success;
         if (writer is not null)
         {
             var timeoutMs = dbOptions?.ShutdownFlushTimeoutMs ?? DatabaseDefaults.ShutdownFlushTimeoutMs;
-            using var shutdownCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(timeoutMs), timeProvider);
+            using var timeoutCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(timeoutMs), runtime.TimeProvider);
+            using var shutdownCts = CancellationTokenSource.CreateLinkedTokenSource(timeoutCts.Token, runtime.ForceAbortToken);
 
             try
             {

@@ -18,11 +18,18 @@ public sealed class FakeSchemaMigrator : ISchemaMigrator
 
     public Exception? ExceptionToThrow { get; set; }
 
+    public Func<DatabaseOptions, CancellationToken, Task<SchemaMigrationResult>>? OnMigrateAsync { get; set; }
+
     public Task<SchemaMigrationResult> MigrateAsync(DatabaseOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(options);
         CallCount++;
         _receivedOptions.Add(options);
+
+        if (OnMigrateAsync is not null)
+        {
+            return OnMigrateAsync(options, cancellationToken);
+        }
 
         if (ExceptionToThrow is not null)
         {

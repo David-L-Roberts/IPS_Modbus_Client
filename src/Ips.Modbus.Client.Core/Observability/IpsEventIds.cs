@@ -51,7 +51,17 @@ public static class IpsEventIds
     public static readonly EventId DbOperationFailed = new(4007, nameof(DbOperationFailed));
     public static readonly EventId DbSessionDeleted = new(4008, nameof(DbSessionDeleted));
     public static readonly EventId DbMigrationLog = new(4009, nameof(DbMigrationLog));
+    public static readonly EventId DbOutageStatusSummary = new(4010, nameof(DbOutageStatusSummary));
+    public static readonly EventId DbResourcePressureAlert = new(4011, nameof(DbResourcePressureAlert));
+    public static readonly EventId DbPermanentDataError = new(4012, nameof(DbPermanentDataError));
+    public static readonly EventId DbSpoolSegmentEvicted = new(4013, nameof(DbSpoolSegmentEvicted));
+    public static readonly EventId DbSpoolDiskErrorFallback = new(4014, nameof(DbSpoolDiskErrorFallback));
+    public static readonly EventId DbShutdownSummary = new(4015, nameof(DbShutdownSummary));
+    public static readonly EventId DbShutdownSpooledNotice = new(4016, nameof(DbShutdownSpooledNotice));
     public static readonly EventId DbSpoolReplay = new(4100, nameof(DbSpoolReplay));
+    public static readonly EventId DbReplaySegmentCompleted = new(4100, nameof(DbReplaySegmentCompleted));
+    public static readonly EventId DbReplaySessionCompleted = new(4101, nameof(DbReplaySessionCompleted));
+    public static readonly EventId DbReplayFailed = new(4102, nameof(DbReplayFailed));
 
     // 5000–5999: Logging / Diagnostics
     public static readonly EventId FileLoggingStarted = new(5000, nameof(FileLoggingStarted));

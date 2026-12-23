@@ -370,6 +370,62 @@ public sealed class IpsTelemetry : IDisposable
         }
     }
 
+    public Activity? StartDbReplaySegmentActivity(
+        string sessionId,
+        string sessionName,
+        string segmentName,
+        string recordKind,
+        int recordCount,
+        string dbState)
+    {
+        var activity = ActivitySource.StartActivity(
+            IpsActivityNames.DbReplaySegment,
+            ActivityKind.Client);
+
+        if (activity is null)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrEmpty(sessionId))
+        {
+            activity.SetTag(IpsTelemetryAttributes.SessionId, sessionId);
+        }
+
+        if (!string.IsNullOrEmpty(sessionName))
+        {
+            activity.SetTag(IpsTelemetryAttributes.SessionName, sessionName);
+        }
+
+        activity.SetTag(IpsTelemetryAttributes.DbState, dbState);
+        activity.SetTag("segment_name", segmentName);
+        activity.SetTag("record_kind", recordKind);
+        activity.SetTag("record_count", recordCount);
+        return activity;
+    }
+
+    public void CompleteDbReplaySegmentActivity(
+        Activity? activity,
+        bool succeeded,
+        int rowsWritten,
+        string? errorMessage = null)
+    {
+        if (activity is null)
+        {
+            return;
+        }
+
+        activity.SetTag("rows_written", rowsWritten);
+        if (succeeded)
+        {
+            activity.SetStatus(ActivityStatusCode.Ok);
+        }
+        else
+        {
+            activity.SetStatus(ActivityStatusCode.Error, _redactor.Redact(errorMessage ?? "Database replay segment failed."));
+        }
+    }
+
     public void RecordTransaction(ModbusTransactionDiagnostics diagnostics)
     {
         ArgumentNullException.ThrowIfNull(diagnostics);

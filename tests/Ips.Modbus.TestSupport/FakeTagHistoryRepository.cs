@@ -23,6 +23,10 @@ public sealed class FakeTagHistoryRepository : ITagHistoryRepository
     public Exception? FailOnInsertWrites { get; set; }
     public Exception? FailOnComplete { get; set; }
     public Exception? FailOnDelete { get; set; }
+    public Func<SessionRecord, IReadOnlyList<SessionTagRecord>, CancellationToken, Task>? OnRegisterAsync { get; set; }
+    public Func<IReadOnlyList<TagSampleRecord>, CancellationToken, Task>? OnInsertSamplesAsync { get; set; }
+    public Func<IReadOnlyList<WriteAuditRecord>, CancellationToken, Task>? OnInsertWritesAsync { get; set; }
+    public Func<Guid, DateTimeOffset, string, CancellationToken, Task>? OnCompleteAsync { get; set; }
     public Func<Guid, DeleteSessionResult>? DeleteResultFactory { get; set; }
     public bool Disposed { get; private set; }
 
@@ -114,7 +118,7 @@ public sealed class FakeTagHistoryRepository : ITagHistoryRepository
         }
     }
 
-    public Task RegisterSessionAsync(
+    public async Task RegisterSessionAsync(
         SessionRecord session,
         IReadOnlyList<SessionTagRecord> tags,
         CancellationToken cancellationToken = default)
@@ -122,6 +126,11 @@ public sealed class FakeTagHistoryRepository : ITagHistoryRepository
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(tags);
         cancellationToken.ThrowIfCancellationRequested();
+
+        if (OnRegisterAsync is not null)
+        {
+            await OnRegisterAsync(session, tags, cancellationToken).ConfigureAwait(false);
+        }
 
         if (FailOnRegister is not null)
         {
@@ -136,17 +145,20 @@ public sealed class FakeTagHistoryRepository : ITagHistoryRepository
                 _sessionTags.TryAdd((tag.SessionId, tag.TagId), tag);
             }
         }
-
-        return Task.CompletedTask;
     }
 
-    public Task UpdateSessionCompletionAsync(
+    public async Task UpdateSessionCompletionAsync(
         Guid sessionId,
         DateTimeOffset endedAt,
         string status,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+
+        if (OnCompleteAsync is not null)
+        {
+            await OnCompleteAsync(sessionId, endedAt, status, cancellationToken).ConfigureAwait(false);
+        }
 
         if (FailOnComplete is not null)
         {
@@ -161,16 +173,19 @@ public sealed class FakeTagHistoryRepository : ITagHistoryRepository
                 _sessions[sessionId] = existing with { EndedAt = endedAt, Status = status };
             }
         }
-
-        return Task.CompletedTask;
     }
 
-    public Task<int> InsertTagSamplesBatchAsync(
+    public async Task<int> InsertTagSamplesBatchAsync(
         IReadOnlyList<TagSampleRecord> samples,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(samples);
         cancellationToken.ThrowIfCancellationRequested();
+
+        if (OnInsertSamplesAsync is not null)
+        {
+            await OnInsertSamplesAsync(samples, cancellationToken).ConfigureAwait(false);
+        }
 
         if (FailOnInsertSamples is not null)
         {
@@ -191,15 +206,20 @@ public sealed class FakeTagHistoryRepository : ITagHistoryRepository
             }
         }
 
-        return Task.FromResult(inserted);
+        return inserted;
     }
 
-    public Task<int> InsertWriteAuditRecordsAsync(
+    public async Task<int> InsertWriteAuditRecordsAsync(
         IReadOnlyList<WriteAuditRecord> writes,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(writes);
         cancellationToken.ThrowIfCancellationRequested();
+
+        if (OnInsertWritesAsync is not null)
+        {
+            await OnInsertWritesAsync(writes, cancellationToken).ConfigureAwait(false);
+        }
 
         if (FailOnInsertWrites is not null)
         {
@@ -220,7 +240,7 @@ public sealed class FakeTagHistoryRepository : ITagHistoryRepository
             }
         }
 
-        return Task.FromResult(inserted);
+        return inserted;
     }
 
     public Task<DeleteSessionResult> DeleteSessionAsync(Guid sessionId, CancellationToken cancellationToken = default)

@@ -292,3 +292,99 @@ public sealed record SchemaMigrationResult(
     IReadOnlyList<string> ExecutedScripts,
     string? ErrorMessage,
     Exception? Exception = null);
+
+/// <summary>
+/// 3-way database error classification used by outage resilience (spec §6.5).
+/// </summary>
+public enum DbErrorCategory
+{
+    Transient,
+    PermanentData,
+    PermanentFatal,
+}
+
+/// <summary>
+/// Result of classifying a database exception solely from <c>NpgsqlException.IsTransient</c>
+/// and <c>PostgresException.SqlState</c> (spec §6.5).
+/// </summary>
+public readonly record struct DbErrorClassification(
+    DbErrorCategory Category,
+    string? SqlState,
+    bool IsResourcePressure,
+    string Reason);
+
+/// <summary>
+/// Record kind stored in an Outage Spool segment file (spec §6.5).
+/// </summary>
+public enum SpoolSegmentKind
+{
+    Samples,
+    Writes,
+}
+
+/// <summary>
+/// Descriptor for a single append-only NDJSON Outage Spool segment file.
+/// </summary>
+public sealed record SpoolSegmentInfo(
+    string SegmentId,
+    SpoolSegmentKind Kind,
+    int SequenceNumber,
+    long SizeBytes);
+
+/// <summary>
+/// Snapshot persisted as <c>session.json</c> inside <c>&lt;spool_dir&gt;/&lt;session_id&gt;/</c> (spec §6.5).
+/// </summary>
+public sealed record SpoolSessionMetadata(
+    SessionRecord Session,
+    IReadOnlyList<SessionTagRecord> Tags);
+
+/// <summary>
+/// Result returned when appending records to an Outage Spool, including exact eviction counts.
+/// </summary>
+public sealed record SpoolAppendResult(
+    int AppendedCount,
+    long EvictedSampleCount,
+    long EvictedWriteCount,
+    int EvictedSegments,
+    long TotalSpoolBytes);
+
+/// <summary>
+/// Shutdown accounting summary emitted after <see cref="ITagHistoryWriter.CompleteAsync"/> (spec §6.5).
+/// </summary>
+public sealed record DbShutdownSummary(
+    Guid SessionId,
+    DbWriterState FinalState,
+    long SamplesFlushed,
+    long WritesFlushed,
+    long SamplesSpooled,
+    long WritesSpooled,
+    long SamplesDroppedOverflow,
+    long SamplesDroppedPermanent,
+    long WritesDroppedOverflow,
+    long WritesDroppedPermanent,
+    string? SpoolSessionPath,
+    bool HasPendingSpool);
+
+/// <summary>
+/// Per-Session recovery summary produced by <c>ipsModbusClient db replay</c> (spec §6.5, §7.1).
+/// </summary>
+public sealed record ReplayedSessionSummary(
+    Guid SessionId,
+    string SessionName,
+    int SegmentsReplayed,
+    long SamplesReplayed,
+    long WritesReplayed,
+    long SamplesDroppedPermanent,
+    long WritesDroppedPermanent,
+    bool CompletionApplied,
+    bool FolderDeleted);
+
+/// <summary>
+/// Overall result returned by <c>SpoolReplayService</c>.
+/// </summary>
+public sealed record SpoolReplayResult(
+    string SpoolDir,
+    IReadOnlyList<ReplayedSessionSummary> Sessions,
+    int SessionsSucceeded,
+    int SessionsFailed,
+    string? ErrorMessage);

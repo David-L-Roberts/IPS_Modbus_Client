@@ -39,6 +39,58 @@ public interface ITagHistoryRepository : IAsyncDisposable
 }
 
 /// <summary>
+/// Bounded local Outage Spool seam holding unsent Tag Samples, Write Audit Records, and Session
+/// metadata during database outages (spec §6.5, §11.1, ADR 0003).
+/// </summary>
+public interface ISampleSpool
+{
+    Task SaveSessionMetadataAsync(
+        SpoolSessionMetadata metadata,
+        CancellationToken cancellationToken = default);
+
+    Task<SpoolSessionMetadata?> ReadSessionMetadataAsync(
+        Guid sessionId,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<Guid>> ListPendingSessionsAsync(CancellationToken cancellationToken = default);
+
+    Task<SpoolAppendResult> AppendSamplesAsync(
+        Guid sessionId,
+        IReadOnlyList<TagSampleRecord> samples,
+        CancellationToken cancellationToken = default);
+
+    Task<SpoolAppendResult> AppendWritesAsync(
+        Guid sessionId,
+        IReadOnlyList<WriteAuditRecord> writes,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<SpoolSegmentInfo>> ListSegmentsAsync(
+        Guid sessionId,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<TagSampleRecord>> ReadSampleSegmentAsync(
+        Guid sessionId,
+        SpoolSegmentInfo segment,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<WriteAuditRecord>> ReadWriteSegmentAsync(
+        Guid sessionId,
+        SpoolSegmentInfo segment,
+        CancellationToken cancellationToken = default);
+
+    Task DeleteSegmentAsync(
+        Guid sessionId,
+        SpoolSegmentInfo segment,
+        CancellationToken cancellationToken = default);
+
+    Task DeleteSessionAsync(
+        Guid sessionId,
+        CancellationToken cancellationToken = default);
+
+    long GetSessionSizeBytes(Guid sessionId);
+}
+
+/// <summary>
 /// Single dedicated background database writer feeding one repository/pool (spec §6.5, §11.1).
 /// </summary>
 public interface ITagHistoryWriter : IAsyncDisposable
@@ -50,6 +102,14 @@ public interface ITagHistoryWriter : IAsyncDisposable
     long WritesAudited { get; }
 
     long BufferedSampleCount { get; }
+
+    long BufferedWriteCount { get; }
+
+    long SpoolBytes { get; }
+
+    DbShutdownSummary? LastShutdownSummary { get; }
+
+    event Action<Exception>? FatalFailure;
 
     Task StartAsync(
         SessionRecord session,
