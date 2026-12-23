@@ -220,6 +220,10 @@ public sealed class IntegrationHarnessTests
         Assert.DoesNotContain(".sql", compose, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("RUN_INTEGRATION_TESTS", envExample.Keys);
 
+        var pgAdminEmail = envExample["PGADMIN_DEFAULT_EMAIL"];
+        Assert.False(pgAdminEmail.EndsWith(".local", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains($"PGADMIN_DEFAULT_EMAIL:-{pgAdminEmail}", compose, StringComparison.Ordinal);
+
         var server = serversDoc.RootElement.GetProperty("Servers").GetProperty("1");
         Assert.Equal("timescaledb", server.GetProperty("Host").GetString());
         Assert.Equal(int.Parse(envExample["IPS_DB_PORT"], System.Globalization.CultureInfo.InvariantCulture), server.GetProperty("Port").GetInt32());
