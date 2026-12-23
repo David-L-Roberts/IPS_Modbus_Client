@@ -1,7 +1,9 @@
 using System.CommandLine;
 using Ips.Modbus.Client.Core.Interactive;
 using Ips.Modbus.Client.Core.Observability;
+using Ips.Modbus.Client.Core.Persistence;
 using Ips.Modbus.Protocol;
+using Microsoft.Extensions.Logging;
 
 namespace Ips.Modbus.Client.Cli;
 
@@ -21,7 +23,9 @@ public sealed record CliRuntimeContext(
     TextReader? InputReader = null,
     Func<string, string?, bool, (OutFileHandle? Handle, string? Error)>? OpenOutFile = null,
     Func<IReplCompletionProvider, IReplLineReader>? CreateReplLineReader = null,
-    Action<Func<bool>?>? SetInteractiveCancelHandler = null)
+    Action<Func<bool>?>? SetInteractiveCancelHandler = null,
+    Func<DatabaseOptions, ILogger, SecretRedactor, ISchemaMigrator>? CreateSchemaMigrator = null,
+    Func<DatabaseOptions, ILogger, SecretRedactor, ITagHistoryRepository>? CreateTagHistoryRepository = null)
 {
     internal Func<string, string?> EffectiveGetEnvironmentVariable =>
         GetEnvironmentVariable ?? (static _ => null);
@@ -230,6 +234,7 @@ public static class CliApplication
         root.Subcommands.Add(ReplCommandBuilder.Build(globalOptions, runtime));
         root.Subcommands.Add(ValidateCommandBuilder.Build(globalOptions, runtime));
         root.Subcommands.Add(BenchCommandBuilder.Build(globalOptions, runtime));
+        root.Subcommands.Add(DbCommandBuilder.Build(globalOptions, runtime));
         return root;
     }
 

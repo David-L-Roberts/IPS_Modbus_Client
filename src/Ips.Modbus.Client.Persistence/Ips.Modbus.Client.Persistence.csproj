@@ -6,4 +6,13 @@
   <ItemGroup>
     <ProjectReference Include="..\Ips.Modbus.Client.Core\Ips.Modbus.Client.Core.csproj" />
   </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Npgsql" />
+    <PackageReference Include="dbup-postgresql" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Migrations\*.sql" />
+  </ItemGroup>
 </Project>

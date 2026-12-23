@@ -42,6 +42,15 @@ public static class IpsEventIds
 
     // 4000–4999: DB / Outage Spool / Replay
     public static readonly EventId DbStateChanged = new(4000, nameof(DbStateChanged));
+    public static readonly EventId DbMigrationStarted = new(4001, nameof(DbMigrationStarted));
+    public static readonly EventId DbMigrationCompleted = new(4002, nameof(DbMigrationCompleted));
+    public static readonly EventId DbMigrationFailed = new(4003, nameof(DbMigrationFailed));
+    public static readonly EventId DbSessionRegistered = new(4004, nameof(DbSessionRegistered));
+    public static readonly EventId DbSessionCompleted = new(4005, nameof(DbSessionCompleted));
+    public static readonly EventId DbBatchFlushed = new(4006, nameof(DbBatchFlushed));
+    public static readonly EventId DbOperationFailed = new(4007, nameof(DbOperationFailed));
+    public static readonly EventId DbSessionDeleted = new(4008, nameof(DbSessionDeleted));
+    public static readonly EventId DbMigrationLog = new(4009, nameof(DbMigrationLog));
     public static readonly EventId DbSpoolReplay = new(4100, nameof(DbSpoolReplay));
 
     // 5000–5999: Logging / Diagnostics

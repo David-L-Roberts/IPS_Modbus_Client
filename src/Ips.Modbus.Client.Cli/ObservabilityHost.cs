@@ -1,5 +1,6 @@
 using Ips.Modbus.Client.Core;
 using Ips.Modbus.Client.Core.Observability;
+using Ips.Modbus.Client.Persistence;
 using Ips.Modbus.Protocol;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Console;
@@ -50,7 +51,10 @@ public sealed class ObservabilityRuntime : IAsyncDisposable
 /// </summary>
 public static class ObservabilityHost
 {
-    public static SecretRedactor CreateRedactor(CliRuntimeContext runtime, IReadOnlyList<string> rawArgs)
+    public static SecretRedactor CreateRedactor(
+        CliRuntimeContext runtime,
+        IReadOnlyList<string> rawArgs,
+        IEnumerable<string?>? additionalSecrets = null)
     {
         ArgumentNullException.ThrowIfNull(runtime);
         ArgumentNullException.ThrowIfNull(rawArgs);
@@ -68,7 +72,15 @@ public static class ObservabilityHost
             secrets.Add(cliSecret);
         }
 
-        return new SecretRedactor(secrets);
+        if (additionalSecrets is not null)
+        {
+            foreach (var extra in additionalSecrets)
+            {
+                secrets.Add(extra);
+            }
+        }
+
+        return new SecretRedactor(secrets, new NpgsqlConnectionStringSanitizer());
     }
 
     public static void ConfigureConsoleLogging(
@@ -107,7 +119,8 @@ public static class ObservabilityHost
         out ObservabilityRuntime? observability,
         out string? error,
         string? sessionId = null,
-        string? sessionName = null)
+        string? sessionName = null,
+        IEnumerable<string?>? additionalSecrets = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(runtime);
@@ -115,7 +128,7 @@ public static class ObservabilityHost
 
         observability = null;
         var getEnv = runtime.EffectiveGetEnvironmentVariable;
-        var redactor = CreateRedactor(runtime, options.RawArgs);
+        var redactor = CreateRedactor(runtime, options.RawArgs, additionalSecrets);
 
         if (!LogLevelResolver.TryResolve(
             commandName,

@@ -316,6 +316,60 @@ public sealed class IpsTelemetry : IDisposable
         }
     }
 
+    public Activity? StartDbFlushBatchActivity(
+        string sessionId,
+        string sessionName,
+        int batchSize,
+        string dbState,
+        string recordKind = "samples")
+    {
+        var activity = ActivitySource.StartActivity(
+            IpsActivityNames.DbFlushBatch,
+            ActivityKind.Client);
+
+        if (activity is null)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrEmpty(sessionId))
+        {
+            activity.SetTag(IpsTelemetryAttributes.SessionId, sessionId);
+        }
+
+        if (!string.IsNullOrEmpty(sessionName))
+        {
+            activity.SetTag(IpsTelemetryAttributes.SessionName, sessionName);
+        }
+
+        activity.SetTag(IpsTelemetryAttributes.DbState, dbState);
+        activity.SetTag("batch_size", batchSize);
+        activity.SetTag("record_kind", recordKind);
+        return activity;
+    }
+
+    public void CompleteDbFlushBatchActivity(
+        Activity? activity,
+        bool succeeded,
+        int rowsWritten,
+        string? errorMessage = null)
+    {
+        if (activity is null)
+        {
+            return;
+        }
+
+        activity.SetTag("rows_written", rowsWritten);
+        if (succeeded)
+        {
+            activity.SetStatus(ActivityStatusCode.Ok);
+        }
+        else
+        {
+            activity.SetStatus(ActivityStatusCode.Error, _redactor.Redact(errorMessage ?? "Database flush failed."));
+        }
+    }
+
     public void RecordTransaction(ModbusTransactionDiagnostics diagnostics)
     {
         ArgumentNullException.ThrowIfNull(diagnostics);

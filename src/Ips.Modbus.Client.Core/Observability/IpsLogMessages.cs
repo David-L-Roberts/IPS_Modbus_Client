@@ -244,6 +244,60 @@ public static partial class IpsLogMessages
     public static partial void DbStateChanged(ILogger logger, string db_state, string reason);
 
     [LoggerMessage(
+        EventId = 4001,
+        Level = LogLevel.Information,
+        Message = "Starting database schema migrations.")]
+    public static partial void DbMigrationStarted(ILogger logger);
+
+    [LoggerMessage(
+        EventId = 4002,
+        Level = LogLevel.Information,
+        Message = "Database schema migrations completed scripts_executed={scripts_executed}")]
+    public static partial void DbMigrationCompleted(ILogger logger, int scripts_executed);
+
+    [LoggerMessage(
+        EventId = 4003,
+        Level = LogLevel.Error,
+        Message = "Database schema migration failed: {reason}")]
+    public static partial void DbMigrationFailed(ILogger logger, string reason);
+
+    [LoggerMessage(
+        EventId = 4004,
+        Level = LogLevel.Information,
+        Message = "Session registered in database session_id={session_id} session_name={session_name} tags={tag_count}")]
+    public static partial void DbSessionRegistered(ILogger logger, string session_id, string session_name, int tag_count);
+
+    [LoggerMessage(
+        EventId = 4005,
+        Level = LogLevel.Information,
+        Message = "Session completed in database session_id={session_id} status={status} samples_written={samples_written} writes_audited={writes_audited}")]
+    public static partial void DbSessionCompleted(ILogger logger, string session_id, string status, long samples_written, long writes_audited);
+
+    [LoggerMessage(
+        EventId = 4006,
+        Level = LogLevel.Debug,
+        Message = "Database batch flushed session_id={session_id} db_state={db_state} record_kind={record_kind} count={count}")]
+    public static partial void DbBatchFlushed(ILogger logger, string session_id, string db_state, string record_kind, int count);
+
+    [LoggerMessage(
+        EventId = 4007,
+        Level = LogLevel.Error,
+        Message = "Database operation failed operation={operation}: {reason}")]
+    public static partial void DbOperationFailed(ILogger logger, string operation, string reason);
+
+    [LoggerMessage(
+        EventId = 4008,
+        Level = LogLevel.Information,
+        Message = "Deleted session session_id={session_id} deleted_sessions={deleted_sessions} deleted_samples={deleted_samples}")]
+    public static partial void DbSessionDeleted(ILogger logger, string session_id, long deleted_sessions, long deleted_samples);
+
+    [LoggerMessage(
+        EventId = 4009,
+        Level = LogLevel.Debug,
+        Message = "DbUp: {message}")]
+    public static partial void DbMigrationLog(ILogger logger, string message);
+
+    [LoggerMessage(
         EventId = 5000,
         Level = LogLevel.Information,
         Message = "File logging started path={log_path} format={log_format}")]

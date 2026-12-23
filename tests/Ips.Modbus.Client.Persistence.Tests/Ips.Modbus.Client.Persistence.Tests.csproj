@@ -8,9 +8,11 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Ips.Modbus.Client.Persistence\Ips.Modbus.Client.Persistence.csproj" />
     <ProjectReference Include="..\..\src\Ips.Modbus.Client.Core\Ips.Modbus.Client.Core.csproj" />
+    <ProjectReference Include="..\..\tests\Ips.Modbus.TestSupport\Ips.Modbus.TestSupport.csproj" />
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
