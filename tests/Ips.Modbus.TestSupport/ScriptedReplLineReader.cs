@@ -9,8 +9,8 @@ namespace Ips.Modbus.TestSupport;
 /// </summary>
 public sealed class ScriptedReplLineReader(bool isInteractive = true) : IReplLineReader
 {
-    private readonly Queue<ReplReadResult> _inputs = new();
-    private readonly Queue<string?> _confirmations = new();
+    private readonly Queue<Func<string, CancellationToken, Task<ReplReadResult>>> _inputs = new();
+    private readonly Queue<Func<CancellationToken, Task<string?>>> _confirmations = new();
     private readonly Queue<Func<CancellationToken, Task>> _modalStops = new();
     private readonly List<string> _recordedPrompts = [];
     private readonly object _sync = new();
@@ -36,41 +36,35 @@ public sealed class ScriptedReplLineReader(bool isInteractive = true) : IReplLin
         }
     }
 
-    public ScriptedReplLineReader EnqueueLine(string line)
+    public ScriptedReplLineReader EnqueueLine(string line) =>
+        EnqueueAsync((_, _) => Task.FromResult(ReplReadResult.FromLine(line)));
+
+    public ScriptedReplLineReader EnqueueCtrlC() =>
+        EnqueueAsync((_, _) => Task.FromResult(ReplReadResult.Cleared()));
+
+    public ScriptedReplLineReader EnqueueEof() =>
+        EnqueueAsync((_, _) => Task.FromResult(ReplReadResult.Eof()));
+
+    public ScriptedReplLineReader EnqueueAsync(Func<string, CancellationToken, Task<ReplReadResult>> readAction)
     {
+        ArgumentNullException.ThrowIfNull(readAction);
         lock (_sync)
         {
-            _inputs.Enqueue(ReplReadResult.FromLine(line));
+            _inputs.Enqueue(readAction);
         }
 
         return this;
     }
 
-    public ScriptedReplLineReader EnqueueCtrlC()
+    public ScriptedReplLineReader EnqueueConfirmation(string? answer) =>
+        EnqueueConfirmationAsync(_ => Task.FromResult(answer));
+
+    public ScriptedReplLineReader EnqueueConfirmationAsync(Func<CancellationToken, Task<string?>> confirmAction)
     {
+        ArgumentNullException.ThrowIfNull(confirmAction);
         lock (_sync)
         {
-            _inputs.Enqueue(ReplReadResult.Cleared());
-        }
-
-        return this;
-    }
-
-    public ScriptedReplLineReader EnqueueEof()
-    {
-        lock (_sync)
-        {
-            _inputs.Enqueue(ReplReadResult.Eof());
-        }
-
-        return this;
-    }
-
-    public ScriptedReplLineReader EnqueueConfirmation(string? answer)
-    {
-        lock (_sync)
-        {
-            _confirmations.Enqueue(answer);
+            _confirmations.Enqueue(confirmAction);
         }
 
         return this;
@@ -87,7 +81,7 @@ public sealed class ScriptedReplLineReader(bool isInteractive = true) : IReplLin
         return this;
     }
 
-    public Task<ReplReadResult> ReadLineAsync(string prompt, CancellationToken cancellationToken = default)
+    public async Task<ReplReadResult> ReadLineAsync(string prompt, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -103,11 +97,16 @@ public sealed class ScriptedReplLineReader(bool isInteractive = true) : IReplLin
                 throw new InvalidOperationException("ReadLineAsync must not be active concurrently with modal watch (WaitForModalStopAsync).");
             }
 
+            Func<string, CancellationToken, Task<ReplReadResult>>? action;
             lock (_sync)
             {
                 _recordedPrompts.Add(prompt);
-                return Task.FromResult(_inputs.Count > 0 ? _inputs.Dequeue() : ReplReadResult.Eof());
+                action = _inputs.Count > 0 ? _inputs.Dequeue() : null;
             }
+
+            return action is not null
+                ? await action(prompt, cancellationToken).ConfigureAwait(false)
+                : ReplReadResult.Eof();
         }
         finally
         {
@@ -115,14 +114,19 @@ public sealed class ScriptedReplLineReader(bool isInteractive = true) : IReplLin
         }
     }
 
-    public Task<string?> ReadConfirmationLineAsync(CancellationToken cancellationToken = default)
+    public async Task<string?> ReadConfirmationLineAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        Func<CancellationToken, Task<string?>>? action;
         lock (_sync)
         {
             ConfirmationReadCount++;
-            return Task.FromResult(_confirmations.Count > 0 ? _confirmations.Dequeue() : null);
+            action = _confirmations.Count > 0 ? _confirmations.Dequeue() : null;
         }
+
+        return action is not null
+            ? await action(cancellationToken).ConfigureAwait(false)
+            : null;
     }
 
     public async Task WaitForModalStopAsync(CancellationToken cancellationToken = default)

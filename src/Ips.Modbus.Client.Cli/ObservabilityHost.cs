@@ -120,7 +120,8 @@ public static class ObservabilityHost
         out string? error,
         string? sessionId = null,
         string? sessionName = null,
-        IEnumerable<string?>? additionalSecrets = null)
+        IEnumerable<string?>? additionalSecrets = null,
+        Action<string>? alertSink = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(runtime);
@@ -213,6 +214,12 @@ public static class ObservabilityHost
         var stderrLock = new object();
         void WriteStderrLine(string line)
         {
+            if (alertSink is not null)
+            {
+                alertSink(line);
+                return;
+            }
+
             lock (stderrLock)
             {
                 errorWriter.WriteLine(line);
@@ -242,7 +249,7 @@ public static class ObservabilityHost
         {
             builder.SetMinimumLevel(LogLevel.Trace);
 
-            if (ReferenceEquals(errorWriter, Console.Error))
+            if (alertSink is null && ReferenceEquals(errorWriter, Console.Error))
             {
                 ConfigureConsoleLogging(builder, consoleLevelSwitch, runtime.TimeProvider, redactor, useErrorColor);
             }
@@ -253,7 +260,8 @@ public static class ObservabilityHost
                     consoleLevelSwitch,
                     runtime.TimeProvider,
                     redactor,
-                    useErrorColor));
+                    useErrorColor,
+                    alertSink));
             }
 
             if (fileProvider is not null)

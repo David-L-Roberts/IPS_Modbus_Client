@@ -84,7 +84,18 @@ public sealed class ReplCompletionProvider(IInteractiveHost host) : IReplComplet
         {
             if (CommandFlags.TryGetValue(command, out var flags))
             {
-                return FilterStrings(flags, prefix, "Option");
+                IEnumerable<string> available = flags;
+                if (!_host.AllowWatchIntervalOverride && string.Equals(command, "watch", StringComparison.OrdinalIgnoreCase))
+                {
+                    available = available.Where(static f => !string.Equals(f, "--interval-ms", StringComparison.OrdinalIgnoreCase));
+                }
+
+                if (!_host.AllowRawWrites && string.Equals(command, "write", StringComparison.OrdinalIgnoreCase))
+                {
+                    available = available.Where(static f => f is not ("--fc" or "--addr" or "--type" or "--endian" or "--scale-mult" or "--scale-offset" or "--and-mask" or "--or-mask"));
+                }
+
+                return FilterStrings(available, prefix, "Option");
             }
 
             return [];

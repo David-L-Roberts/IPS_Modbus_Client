@@ -1374,6 +1374,12 @@ public sealed class InteractiveCommandEngine(
 
                 if (ModbusAddress.TryParse(filter, out var rawAddress, out _))
                 {
+                    if (!_host.AllowWatchIntervalOverride)
+                    {
+                        error = $"No polled Tag matched filter '{filter}'. In run -i mode, watch taps already-polled Tags only.";
+                        return false;
+                    }
+
                     var active = _host.ActiveTarget;
                     if (active is null)
                     {
@@ -1617,8 +1623,10 @@ public sealed class InteractiveCommandEngine(
             var detail = topic switch
             {
                 "read" => "read <TagName> | read <Address> [--target <name>] [--type ...] [--endian ...] [--count ...] [--scale-mult ...] [--scale-offset ...]",
-                "write" => "write <TagName> <value> [--raw] [--verify] [--verify-delay-ms <ms>] [--verify-retries <N>] [--yes|-y|--force]\nwrite <Address> <v1> [v2 ...] [--fc ...] [--type ...] [--endian ...] [--and-mask ...] [--or-mask ...] [--force-multiple-writes] ...",
-                "watch" => "watch [filter...] [--on-change] [--interval-ms <ms>]   (Enter or Ctrl+C stops)",
+                "write" when _host.AllowRawWrites => "write <TagName> <value> [--raw] [--verify] [--verify-delay-ms <ms>] [--verify-retries <N>] [--yes|-y|--force]\nwrite <Address> <v1> [v2 ...] [--fc ...] [--type ...] [--endian ...] [--and-mask ...] [--or-mask ...] [--force-multiple-writes] ...",
+                "write" => "write <TagName> <value> [--raw] [--verify] [--verify-delay-ms <ms>] [--verify-retries <N>] [--yes|-y|--force]   (mapped Tags only)",
+                "watch" when _host.AllowWatchIntervalOverride => "watch [filter...] [--on-change] [--interval-ms <ms>]   (Enter or Ctrl+C stops)",
+                "watch" => "watch [filter...] [--on-change]   (taps running background poller; Enter or Ctrl+C stops)",
                 "tags" => "tags [filter]   (list loaded Tags)",
                 "status" => "status   (show Connections, Unit ID, Online/Offline, read_only, last RTT/error)",
                 "target" => "target [name]   (display or select active Target Server)",
@@ -1645,7 +1653,9 @@ public sealed class InteractiveCommandEngine(
 
         _outputWriter.WriteLine("Shared commands:");
         _outputWriter.WriteLine("  read        Read a mapped Tag or raw Modbus address");
-        _outputWriter.WriteLine("  write       Write a mapped Tag or raw address (requires [y/N] or --yes)");
+        _outputWriter.WriteLine(_host.AllowRawWrites
+            ? "  write       Write a mapped Tag or raw address (requires [y/N] or --yes)"
+            : "  write       Write a mapped Tag (requires [y/N] or --yes)");
         _outputWriter.WriteLine("  watch       Modally stream live values until Enter or Ctrl+C");
         _outputWriter.WriteLine("  tags        List loaded Tags matching an optional filter");
         _outputWriter.WriteLine("  status      Show Connections, endpoints, Unit IDs, and safety state");

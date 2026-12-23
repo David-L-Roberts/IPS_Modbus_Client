@@ -18,6 +18,8 @@ internal sealed class RunOutputSink : IDisposable
     private readonly ScrollingTablePollOutputWriter? _tableWriter;
     private readonly ILogger _logger;
     private readonly SecretRedactor _redactor;
+    private readonly bool _writeStdout;
+    private readonly Action<string>? _alertSink;
     private readonly object _gate = new();
 
     private OutFileHandle? _outFile;
@@ -31,7 +33,9 @@ internal sealed class RunOutputSink : IDisposable
         bool stripAnsi,
         OutFileHandle? outFile,
         ILogger logger,
-        SecretRedactor redactor)
+        SecretRedactor redactor,
+        bool writeStdout = true,
+        Action<string>? alertSink = null)
     {
         ArgumentNullException.ThrowIfNull(outputWriter);
         ArgumentNullException.ThrowIfNull(errorWriter);
@@ -44,14 +48,19 @@ internal sealed class RunOutputSink : IDisposable
         _outFile = outFile;
         _logger = logger;
         _redactor = redactor;
+        _writeStdout = writeStdout;
+        _alertSink = alertSink;
 
-        if (format == OutputFormat.Table)
+        if (_writeStdout)
         {
-            _tableWriter = new ScrollingTablePollOutputWriter(outputWriter, isTagMode: true, stripAnsi, includeTarget: true);
-        }
-        else if (format == OutputFormat.Csv)
-        {
-            CsvReadOutputWriter.WriteHeader(outputWriter, flush: true);
+            if (format == OutputFormat.Table)
+            {
+                _tableWriter = new ScrollingTablePollOutputWriter(outputWriter, isTagMode: true, stripAnsi, includeTarget: true);
+            }
+            else if (format == OutputFormat.Csv)
+            {
+                CsvReadOutputWriter.WriteHeader(outputWriter, flush: true);
+            }
         }
     }
 
@@ -70,7 +79,11 @@ internal sealed class RunOutputSink : IDisposable
                 return;
             }
 
-            WriteStdout(cycle.Samples);
+            if (_writeStdout)
+            {
+                WriteStdout(cycle.Samples);
+            }
+
             WriteOutFileBestEffort(cycle.Samples);
         }
     }
@@ -85,7 +98,10 @@ internal sealed class RunOutputSink : IDisposable
             }
 
             _disposed = true;
-            _outputWriter.Flush();
+            if (_writeStdout)
+            {
+                _outputWriter.Flush();
+            }
 
             if (_outFile is not null && !_outDisabled)
             {
@@ -141,8 +157,16 @@ internal sealed class RunOutputSink : IDisposable
             IpsLogMessages.OutFileDisabled(_logger, path, redactedError);
             if (!_logger.IsEnabled(LogLevel.Warning))
             {
-                _errorWriter.WriteLine($"Warning: Disabling --out file '{path}' due to write error (polling continues): {redactedError}");
-                _errorWriter.Flush();
+                var warning = $"Warning: Disabling --out file '{path}' due to write error (polling continues): {redactedError}";
+                if (_alertSink is not null)
+                {
+                    _alertSink(warning);
+                }
+                else
+                {
+                    _errorWriter.WriteLine(warning);
+                    _errorWriter.Flush();
+                }
             }
         }
     }
