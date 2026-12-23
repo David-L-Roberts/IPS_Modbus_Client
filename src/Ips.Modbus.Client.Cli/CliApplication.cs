@@ -1,4 +1,5 @@
 using System.CommandLine;
+using Ips.Modbus.Client.Core.Interactive;
 using Ips.Modbus.Client.Core.Observability;
 using Ips.Modbus.Protocol;
 
@@ -18,7 +19,9 @@ public sealed record CliRuntimeContext(
     Action<IObservabilityBuilder>? ConfigureObservability = null,
     bool IsInputRedirected = true,
     TextReader? InputReader = null,
-    Func<string, string?, bool, (OutFileHandle? Handle, string? Error)>? OpenOutFile = null)
+    Func<string, string?, bool, (OutFileHandle? Handle, string? Error)>? OpenOutFile = null,
+    Func<IReplCompletionProvider, IReplLineReader>? CreateReplLineReader = null,
+    Action<Func<bool>?>? SetInteractiveCancelHandler = null)
 {
     internal Func<string, string?> EffectiveGetEnvironmentVariable =>
         GetEnvironmentVariable ?? (static _ => null);
@@ -224,6 +227,7 @@ public static class CliApplication
         root.Subcommands.Add(WriteCommandBuilder.Build(globalOptions, runtime));
         root.Subcommands.Add(PollCommandBuilder.Build(globalOptions, runtime));
         root.Subcommands.Add(RunCommandBuilder.Build(globalOptions, runtime));
+        root.Subcommands.Add(ReplCommandBuilder.Build(globalOptions, runtime));
         root.Subcommands.Add(ValidateCommandBuilder.Build(globalOptions, runtime));
         root.Subcommands.Add(BenchCommandBuilder.Build(globalOptions, runtime));
         return root;

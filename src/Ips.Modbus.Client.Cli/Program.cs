@@ -8,10 +8,17 @@ internal static class Program
     public static async Task<int> Main(string[] args)
     {
         using var cts = new CancellationTokenSource();
+        Func<bool>? interactiveCancelHandler = null;
 
         void CancelHandler(object? _, ConsoleCancelEventArgs e)
         {
             e.Cancel = true;
+            var handler = Volatile.Read(ref interactiveCancelHandler);
+            if (handler is not null && handler())
+            {
+                return;
+            }
+
             cts.Cancel();
         }
 
@@ -34,7 +41,10 @@ internal static class Program
                 AppContext.BaseDirectory,
                 ConfigureObservability: null,
                 Console.IsInputRedirected,
-                Console.In);
+                Console.In,
+                OpenOutFile: null,
+                CreateReplLineReader: null,
+                SetInteractiveCancelHandler: handler => Volatile.Write(ref interactiveCancelHandler, handler));
 
             return await CliApplication.RunAsync(args, Console.Out, Console.Error, runtime, cts.Token)
                 .ConfigureAwait(false);

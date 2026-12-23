@@ -235,9 +235,10 @@ public sealed class InMemoryModbusTcpServer : ITcpStreamConnector, IAsyncDisposa
         Interlocked.Increment(ref _connectionCount);
         var (clientStream, serverStream) = DuplexPipeStream.CreatePair();
         var serverCts = new CancellationTokenSource();
+        var serverToken = serverCts.Token;
         var connection = new InMemoryTcpConnection(this, clientStream, serverCts);
 
-        var serverTask = Task.Run(() => ServeConnectionAsync(serverStream, serverCts.Token), CancellationToken.None);
+        var serverTask = Task.Run(() => ServeConnectionAsync(serverStream, serverToken), CancellationToken.None);
         lock (_gate)
         {
             _serverTasks.Add(serverTask);
