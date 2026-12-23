@@ -426,6 +426,142 @@ public sealed class IpsTelemetry : IDisposable
         }
     }
 
+    public Activity? StartBatchRunActivity(
+        string batchName,
+        string manifestPath,
+        string onError,
+        bool dryRun,
+        int stepCount,
+        string? sessionId = null,
+        string? sessionName = null)
+    {
+        var activity = ActivitySource.StartActivity(
+            IpsActivityNames.BatchRun,
+            ActivityKind.Internal);
+
+        if (activity is null)
+        {
+            return null;
+        }
+
+        activity.SetTag("batch_name", batchName);
+        activity.SetTag("manifest", manifestPath);
+        activity.SetTag("on_error", onError);
+        activity.SetTag("dry_run", dryRun);
+        activity.SetTag("step_count", stepCount);
+
+        if (!string.IsNullOrEmpty(sessionId))
+        {
+            activity.SetTag(IpsTelemetryAttributes.SessionId, sessionId);
+        }
+
+        if (!string.IsNullOrEmpty(sessionName))
+        {
+            activity.SetTag(IpsTelemetryAttributes.SessionName, sessionName);
+        }
+
+        return activity;
+    }
+
+    public void CompleteBatchRunActivity(
+        Activity? activity,
+        bool succeeded,
+        int passed,
+        int failed,
+        int skipped,
+        int exitCode,
+        string? errorMessage = null)
+    {
+        if (activity is null)
+        {
+            return;
+        }
+
+        activity.SetTag("steps_passed", passed);
+        activity.SetTag("steps_failed", failed);
+        activity.SetTag("steps_skipped", skipped);
+        activity.SetTag("exit_code", exitCode);
+
+        if (succeeded)
+        {
+            activity.SetStatus(ActivityStatusCode.Ok);
+        }
+        else
+        {
+            activity.SetStatus(ActivityStatusCode.Error, _redactor.Redact(errorMessage ?? $"Batch exited with code {exitCode}."));
+        }
+    }
+
+    public Activity? StartBatchStepActivity(
+        int stepIndex,
+        string stepName,
+        string op,
+        string? targetServer = null,
+        string? tagName = null,
+        string? sessionId = null)
+    {
+        var activity = ActivitySource.StartActivity(
+            IpsActivityNames.BatchStep,
+            ActivityKind.Internal);
+
+        if (activity is null)
+        {
+            return null;
+        }
+
+        activity.SetTag("step_index", stepIndex);
+        activity.SetTag("step_name", stepName);
+        activity.SetTag("op", op);
+
+        if (!string.IsNullOrEmpty(targetServer))
+        {
+            activity.SetTag(IpsTelemetryAttributes.TargetServer, targetServer);
+        }
+
+        if (!string.IsNullOrEmpty(tagName))
+        {
+            activity.SetTag(IpsTelemetryAttributes.TagName, tagName);
+        }
+
+        if (!string.IsNullOrEmpty(sessionId))
+        {
+            activity.SetTag(IpsTelemetryAttributes.SessionId, sessionId);
+        }
+
+        return activity;
+    }
+
+    public void CompleteBatchStepActivity(
+        Activity? activity,
+        bool succeeded,
+        string status,
+        double durationMs,
+        string? errorCategory = null,
+        string? errorMessage = null)
+    {
+        if (activity is null)
+        {
+            return;
+        }
+
+        activity.SetTag("status", status);
+        activity.SetTag("duration_ms", durationMs);
+
+        if (!string.IsNullOrEmpty(errorCategory))
+        {
+            activity.SetTag("error_category", errorCategory);
+        }
+
+        if (succeeded)
+        {
+            activity.SetStatus(ActivityStatusCode.Ok);
+        }
+        else
+        {
+            activity.SetStatus(ActivityStatusCode.Error, _redactor.Redact(errorMessage ?? errorCategory ?? status));
+        }
+    }
+
     public void RecordTransaction(ModbusTransactionDiagnostics diagnostics)
     {
         ArgumentNullException.ThrowIfNull(diagnostics);

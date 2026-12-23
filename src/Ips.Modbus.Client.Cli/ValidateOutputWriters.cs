@@ -1,14 +1,49 @@
 using System.Globalization;
 using System.Text.Json;
+using Ips.Modbus.Client.Core.Batch;
 using Ips.Modbus.Client.Core.Configuration;
 using Spectre.Console;
 
 namespace Ips.Modbus.Client.Cli;
 
 /// <summary>
+/// Unified validation report covering both <c>validate --manifest</c> and <c>validate --batch</c> (spec §7.4, §9.1).
+/// </summary>
+public sealed record ValidateReport(
+    bool IsValid,
+    string? ManifestPath,
+    string? BatchPath,
+    int? StepsValidated,
+    int EnabledTargetServerCount,
+    int TagsLoadedCount,
+    string? ManifestSha256,
+    IReadOnlyList<ValidationError> Errors)
+{
+    public static ValidateReport FromManifest(SessionManifestLoadResult result) => new(
+        result.IsValid,
+        result.ManifestPath,
+        BatchPath: null,
+        StepsValidated: null,
+        result.EnabledTargetServerCount,
+        result.TagsLoadedCount,
+        result.Manifest?.ManifestSha256,
+        result.Errors);
+
+    public static ValidateReport FromBatch(BatchScriptLoadResult result) => new(
+        result.IsValid,
+        result.ManifestPath,
+        result.BatchPath,
+        result.StepsValidated,
+        result.ManifestResult?.EnabledTargetServerCount ?? 0,
+        result.ManifestResult?.TagsLoadedCount ?? 0,
+        result.ManifestResult?.Manifest?.ManifestSha256,
+        result.Errors);
+}
+
+/// <summary>
 /// Writes canonical <c>snake_case</c> JSON validation output directly to a plain <see cref="TextWriter"/>
-/// (spec §7.4): <c>valid</c>, <c>manifest</c>, <c>target_servers_enabled</c>, <c>tags_loaded</c>,
-/// and <c>errors</c> (<c>file</c>, <c>line</c>, <c>column</c>, <c>value</c>, <c>message</c>).
+/// (spec §7.4): <c>valid</c>, <c>manifest</c>, <c>batch</c>, <c>steps_validated</c>,
+/// <c>target_servers_enabled</c>, <c>tags_loaded</c>, and <c>errors</c>.
 /// </summary>
 public static class JsonValidateOutputWriter
 {
@@ -22,13 +57,22 @@ public static class JsonValidateOutputWriter
     {
         ArgumentNullException.ThrowIfNull(outputWriter);
         ArgumentNullException.ThrowIfNull(result);
+        Write(outputWriter, ValidateReport.FromManifest(result));
+    }
+
+    public static void Write(TextWriter outputWriter, ValidateReport report)
+    {
+        ArgumentNullException.ThrowIfNull(outputWriter);
+        ArgumentNullException.ThrowIfNull(report);
 
         var dto = new ValidateEnvelopeDto(
-            result.IsValid,
-            result.ManifestPath,
-            result.EnabledTargetServerCount,
-            result.TagsLoadedCount,
-            result.Errors.Select(static e => new ValidateErrorDto(e.File, e.Line, e.Column, e.Value, e.Message)).ToArray());
+            report.IsValid,
+            report.ManifestPath,
+            report.BatchPath,
+            report.StepsValidated,
+            report.EnabledTargetServerCount,
+            report.TagsLoadedCount,
+            report.Errors.Select(static e => new ValidateErrorDto(e.File, e.Line, e.Column, e.Value, e.Message)).ToArray());
 
         outputWriter.WriteLine(JsonSerializer.Serialize(dto, SerializerOptions));
         outputWriter.Flush();
@@ -36,7 +80,9 @@ public static class JsonValidateOutputWriter
 
     private sealed record ValidateEnvelopeDto(
         bool Valid,
-        string Manifest,
+        string? Manifest,
+        string? Batch,
+        int? StepsValidated,
         int TargetServersEnabled,
         int TagsLoaded,
         ValidateErrorDto[] Errors);
@@ -60,9 +106,16 @@ public static class CsvValidateOutputWriter
     {
         ArgumentNullException.ThrowIfNull(outputWriter);
         ArgumentNullException.ThrowIfNull(result);
+        Write(outputWriter, ValidateReport.FromManifest(result));
+    }
+
+    public static void Write(TextWriter outputWriter, ValidateReport report)
+    {
+        ArgumentNullException.ThrowIfNull(outputWriter);
+        ArgumentNullException.ThrowIfNull(report);
 
         outputWriter.WriteLine(Header);
-        foreach (var error in result.Errors)
+        foreach (var error in report.Errors)
         {
             string[] fields =
             [
@@ -89,6 +142,13 @@ public static class TableValidateOutputWriter
     {
         ArgumentNullException.ThrowIfNull(outputWriter);
         ArgumentNullException.ThrowIfNull(result);
+        Write(outputWriter, ValidateReport.FromManifest(result), stripAnsi);
+    }
+
+    public static void Write(TextWriter outputWriter, ValidateReport report, bool stripAnsi)
+    {
+        ArgumentNullException.ThrowIfNull(outputWriter);
+        ArgumentNullException.ThrowIfNull(report);
 
         var settings = new AnsiConsoleSettings
         {
@@ -100,7 +160,7 @@ public static class TableValidateOutputWriter
 
         var console = AnsiConsole.Create(settings);
 
-        if (result.IsValid)
+        if (report.IsValid)
         {
             var summary = new Table
             {
@@ -109,16 +169,23 @@ public static class TableValidateOutputWriter
             summary.AddColumn("Field");
             summary.AddColumn("Value");
             summary.AddRow("Status", "VALID");
-            summary.AddRow("Manifest", Markup.Escape(result.ManifestPath));
-            summary.AddRow("Enabled Target Servers", result.EnabledTargetServerCount.ToString(CultureInfo.InvariantCulture));
-            summary.AddRow("Tags Loaded", result.TagsLoadedCount.ToString(CultureInfo.InvariantCulture));
-            summary.AddRow("Manifest SHA-256", Markup.Escape(result.Manifest?.ManifestSha256 ?? string.Empty));
+            if (report.BatchPath is not null)
+            {
+                summary.AddRow("Batch Script", Markup.Escape(report.BatchPath));
+                summary.AddRow("Steps Validated", (report.StepsValidated ?? 0).ToString(CultureInfo.InvariantCulture));
+            }
+
+            summary.AddRow("Manifest", Markup.Escape(report.ManifestPath ?? string.Empty));
+            summary.AddRow("Enabled Target Servers", report.EnabledTargetServerCount.ToString(CultureInfo.InvariantCulture));
+            summary.AddRow("Tags Loaded", report.TagsLoadedCount.ToString(CultureInfo.InvariantCulture));
+            summary.AddRow("Manifest SHA-256", Markup.Escape(report.ManifestSha256 ?? string.Empty));
             console.Write(summary);
             outputWriter.Flush();
             return;
         }
 
-        console.WriteLine($"INVALID: {result.ManifestPath} ({result.Errors.Count} error(s))");
+        var subject = report.BatchPath ?? report.ManifestPath ?? "<unset>";
+        console.WriteLine($"INVALID: {subject} ({report.Errors.Count} error(s))");
 
         var errorTable = new Table
         {
@@ -130,7 +197,7 @@ public static class TableValidateOutputWriter
         errorTable.AddColumn("Value");
         errorTable.AddColumn("Message");
 
-        foreach (var error in result.Errors)
+        foreach (var error in report.Errors)
         {
             errorTable.AddRow(
                 Markup.Escape(error.File),

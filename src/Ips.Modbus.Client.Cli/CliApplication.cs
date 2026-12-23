@@ -234,6 +234,7 @@ public static class CliApplication
         root.Subcommands.Add(PollCommandBuilder.Build(globalOptions, runtime));
         root.Subcommands.Add(RunCommandBuilder.Build(globalOptions, runtime));
         root.Subcommands.Add(ReplCommandBuilder.Build(globalOptions, runtime));
+        root.Subcommands.Add(BatchCommandBuilder.Build(globalOptions, runtime));
         root.Subcommands.Add(ValidateCommandBuilder.Build(globalOptions, runtime));
         root.Subcommands.Add(BenchCommandBuilder.Build(globalOptions, runtime));
         root.Subcommands.Add(DbCommandBuilder.Build(globalOptions, runtime));

@@ -277,6 +277,71 @@ public sealed class ManagedModbusConnection : IAsyncDisposable
         return task.WaitAsync(cancellationToken);
     }
 
+    public async Task<ModbusConnectionOfflineEvent?> ReconnectImmediateAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed), this);
+
+        await AcquireGateAsync(ModbusRequestPriority.High, failFastWhenOffline: false, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (State == ModbusConnectionState.Online)
+            {
+                return null;
+            }
+
+            var result = await _transport.ConnectAsync(cancellationToken).ConfigureAwait(false);
+            if (result.Succeeded)
+            {
+                MarkOnline();
+                return null;
+            }
+
+            var (quality, reason) = ClassifyConnectFailure(result);
+            ModbusConnectionOfflineEvent evt;
+            lock (_stateSync)
+            {
+                if (Volatile.Read(ref _disposed))
+                {
+                    return Volatile.Read(ref _offlineEvent);
+                }
+
+                Volatile.Write(ref _state, (int)ModbusConnectionState.Offline);
+                _offlineEpoch++;
+                _offlineSinceTimestamp = TimeProvider.GetTimestamp();
+                evt = new ModbusConnectionOfflineEvent(_offlineEpoch, TimeProvider.GetUtcNow(), quality, reason);
+                Volatile.Write(ref _offlineEvent, evt);
+                _reconnectTask = null;
+            }
+
+            LogOfflineDetails(reason, result.SocketErrorCode, isStartupFailure: false);
+            return evt;
+        }
+        finally
+        {
+            ReleaseGate();
+        }
+    }
+
+    public async Task<ModbusConnectionOfflineEvent> DisconnectAndMarkOfflineAsync(
+        SampleQuality quality,
+        string reason,
+        SocketError? socketErrorCode = null,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed), this);
+
+        await AcquireGateAsync(ModbusRequestPriority.High, failFastWhenOffline: false, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await _transport.DisconnectAsync().ConfigureAwait(false);
+            return MarkOffline(quality, reason, socketErrorCode);
+        }
+        finally
+        {
+            ReleaseGate();
+        }
+    }
+
     public async Task<T> ExecuteNormalPriorityAsync<T>(
         Func<IModbusTransport, CancellationToken, Task<T>> operation,
         CancellationToken cancellationToken = default)

@@ -169,6 +169,104 @@ public sealed class ValidateCommandTests : IDisposable
         Assert.Contains("--manifest", optErr, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task ValidateBatchJsonPopulatesBatchAndStepsValidatedWithoutConnecting()
+    {
+        WriteFile("tags.csv", string.Join('\n', CsvHeader, "ModbusTCP,HR:10,Temp,RO,UINT16,ABCD,0.1,0,C,1,OnChange,0,0,1000,Temperature"));
+        var manifestPath = WriteFile("session.jsonc", """
+            {
+              "schema_version": "1.0",
+              "session_name": "ValidateBatch",
+              "target_servers": [
+                {
+                  "enabled": true,
+                  "name": "PLC1",
+                  "protocol": "ModbusTCP",
+                  "server_ip": "10.0.1.20",
+                  "server_protocol_address_id": 1,
+                  "tag_mapping_csv": "tags.csv"
+                }
+              ]
+            }
+            """);
+        var batchPath = WriteFile("plan.jsonc", """
+            {
+              "schema_version": "1.0",
+              "manifest": "session.jsonc",
+              "steps": [
+                { "op": "read", "tag": "Temp" },
+                { "op": "assert", "tag": "Temp", "condition": "gt", "expected": 0 }
+              ]
+            }
+            """);
+
+        var connector = new ThrowingConnector();
+        var (exitCode, stdout, stderr) = await InvokeAsync(["validate", "--batch", batchPath, "--format", "json"], connector);
+
+        Assert.Equal(ExitCodes.Success, exitCode);
+        Assert.Equal(0, connector.CallCount);
+        Assert.Equal(string.Empty, stderr);
+
+        using var doc = JsonDocument.Parse(stdout);
+        var root = doc.RootElement;
+        Assert.True(root.GetProperty("valid").GetBoolean());
+        Assert.Equal(Path.GetFullPath(manifestPath), root.GetProperty("manifest").GetString());
+        Assert.Equal(Path.GetFullPath(batchPath), root.GetProperty("batch").GetString());
+        Assert.Equal(2, root.GetProperty("steps_validated").GetInt32());
+        Assert.Equal(1, root.GetProperty("target_servers_enabled").GetInt32());
+        Assert.Equal(1, root.GetProperty("tags_loaded").GetInt32());
+        Assert.Equal(0, root.GetProperty("errors").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task ValidateBatchWithManifestOverrideAndErrorsExitsTwoAndPopulatesJson()
+    {
+        WriteFile("tags.csv", string.Join('\n', CsvHeader, "ModbusTCP,HR:10,Temp,RO,UINT16,ABCD,0.1,0,C,1,OnChange,0,0,1000,Temperature"));
+        var manifestPath = WriteFile("override.jsonc", """
+            {
+              "schema_version": "1.0",
+              "session_name": "ValidateBatchOverride",
+              "target_servers": [
+                {
+                  "enabled": true,
+                  "name": "PLC1",
+                  "protocol": "ModbusTCP",
+                  "server_ip": "10.0.1.20",
+                  "server_protocol_address_id": 1,
+                  "tag_mapping_csv": "tags.csv"
+                }
+              ]
+            }
+            """);
+        var batchPath = WriteFile("invalid_batch.jsonc", """
+            {
+              "schema_version": "1.0",
+              "manifest": "missing.jsonc",
+              "steps": [
+                { "op": "write", "tag": "Temp", "value": 5 },
+                { "op": "assert", "tag": "NoSuchTag", "condition": "eq", "expected": 1 }
+              ]
+            }
+            """);
+
+        var connector = new ThrowingConnector();
+        var (exitCode, stdout, stderr) = await InvokeAsync(
+            ["validate", "--batch", batchPath, "--manifest", manifestPath, "--format", "json"],
+            connector);
+
+        Assert.Equal(ExitCodes.ValidationError, exitCode);
+        Assert.Equal(0, connector.CallCount);
+        Assert.Equal(string.Empty, stderr);
+
+        using var doc = JsonDocument.Parse(stdout);
+        var root = doc.RootElement;
+        Assert.False(root.GetProperty("valid").GetBoolean());
+        Assert.Equal(Path.GetFullPath(manifestPath), root.GetProperty("manifest").GetString());
+        Assert.Equal(Path.GetFullPath(batchPath), root.GetProperty("batch").GetString());
+        Assert.Equal(2, root.GetProperty("steps_validated").GetInt32());
+        Assert.True(root.GetProperty("errors").GetArrayLength() >= 2);
+    }
+
     private string WriteFile(string relativePath, string content)
     {
         var fullPath = Path.Combine(_tempDir, relativePath);

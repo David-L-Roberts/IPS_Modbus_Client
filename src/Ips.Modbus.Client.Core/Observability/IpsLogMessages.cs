@@ -33,6 +33,42 @@ public static partial class IpsLogMessages
     public static partial void SessionStopped(ILogger logger, string session_id, string session_name);
 
     [LoggerMessage(
+        EventId = 1200,
+        Level = LogLevel.Information,
+        Message = "Batch started batch_name={batch_name} steps={step_count} on_error={on_error} session_id={session_id}")]
+    public static partial void BatchStarted(ILogger logger, string batch_name, int step_count, string on_error, string session_id);
+
+    [LoggerMessage(
+        EventId = 1201,
+        Level = LogLevel.Information,
+        Message = "Batch completed batch_name={batch_name} passed={passed} failed={failed} skipped={skipped} exit_code={exit_code} duration_ms={duration_ms:F1}")]
+    public static partial void BatchCompleted(ILogger logger, string batch_name, int passed, int failed, int skipped, int exit_code, double duration_ms);
+
+    [LoggerMessage(
+        EventId = 1202,
+        Level = LogLevel.Information,
+        Message = "Batch step completed step={step_index} name={step_name} op={op} status={status} duration_ms={duration_ms:F1}")]
+    public static partial void BatchStepCompleted(ILogger logger, int step_index, string step_name, string op, string status, double duration_ms);
+
+    [LoggerMessage(
+        EventId = 1203,
+        Level = LogLevel.Warning,
+        Message = "Batch step failed step={step_index} name={step_name} op={op} error_category={error_category} error={error}")]
+    public static partial void BatchStepFailed(ILogger logger, int step_index, string step_name, string op, string error_category, string error);
+
+    [LoggerMessage(
+        EventId = 1204,
+        Level = LogLevel.Warning,
+        Message = "Batch start_polling skipped: Target Server '{target_server}' is already polling.")]
+    public static partial void BatchPollingAlreadyActive(ILogger logger, string target_server);
+
+    [LoggerMessage(
+        EventId = 1205,
+        Level = LogLevel.Warning,
+        Message = "Batch start_polling skipped: Target Server '{target_server}' has zero readable (RO/RW) Tags.")]
+    public static partial void BatchPollingSkippedNoReadableTags(ILogger logger, string target_server);
+
+    [LoggerMessage(
         EventId = 2000,
         Level = LogLevel.Debug,
         Message = "Modbus transaction {outcome} target={target_server} tid={transaction_id} uid={unit_id} fc={function_code} rtt={rtt_ms:F2}ms {detail}")]

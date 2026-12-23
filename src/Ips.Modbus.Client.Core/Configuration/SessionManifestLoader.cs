@@ -106,7 +106,7 @@ public static class SessionManifestLoader
 
         using (document)
         {
-            var propertyLines = IndexPropertyLines(utf8Bytes);
+            var propertyLines = JsoncLineIndexer.IndexPropertyLines(utf8Bytes);
             var (canonicalJson, manifestSha256) = BuildCanonicalJsonAndHash(document);
 
             var root = document.RootElement;
@@ -116,25 +116,25 @@ public static class SessionManifestLoader
                 return new SessionManifestLoadResult(fullPath, null, 0, 0, errors);
             }
 
-            ValidateAllowedAndDuplicateProperties(root, "$", RootProperties, propertyLines, fullPath, errors, rejectSessionOnly: false);
+            JsoncLineIndexer.ValidateAllowedAndDuplicateProperties(root, "$", RootProperties, propertyLines, fullPath, errors);
 
             // Root properties
-            var schemaVersion = ReadRequiredString(root, "$", "schema_version", propertyLines, fullPath, errors, out var hasSchemaVersion);
+            var schemaVersion = JsoncLineIndexer.ReadRequiredString(root, "$", "schema_version", propertyLines, fullPath, errors, out var hasSchemaVersion);
             if (hasSchemaVersion && !string.Equals(schemaVersion, SupportedSchemaVersion, StringComparison.Ordinal))
             {
-                errors.Add(ErrorAt(fullPath, "$.schema_version", "schema_version", schemaVersion, propertyLines, $"Unsupported schema_version '{schemaVersion}'. Expected '{SupportedSchemaVersion}'."));
+                errors.Add(JsoncLineIndexer.ErrorAt(fullPath, "$.schema_version", "schema_version", schemaVersion, propertyLines, $"Unsupported schema_version '{schemaVersion}'. Expected '{SupportedSchemaVersion}'."));
             }
 
-            var sessionNameRaw = ReadRequiredString(root, "$", "session_name", propertyLines, fullPath, errors, out var hasSessionName);
+            var sessionNameRaw = JsoncLineIndexer.ReadRequiredString(root, "$", "session_name", propertyLines, fullPath, errors, out var hasSessionName);
             var sessionName = sessionNameRaw?.Trim() ?? string.Empty;
             if (hasSessionName && string.IsNullOrEmpty(sessionName))
             {
-                errors.Add(ErrorAt(fullPath, "$.session_name", "session_name", sessionNameRaw, propertyLines, "session_name cannot be empty or whitespace."));
+                errors.Add(JsoncLineIndexer.ErrorAt(fullPath, "$.session_name", "session_name", sessionNameRaw, propertyLines, "session_name cannot be empty or whitespace."));
             }
 
-            var fileLogging = ReadOptionalBool(root, "$", "file_logging", TargetServerDefaults.FileLogging, propertyLines, fullPath, errors);
-            var fileLoggingMaxMb = ReadOptionalIntInRange(root, "$", "file_logging_max_file_size_mb", TargetServerDefaults.FileLoggingMaxFileSizeMb, 1, int.MaxValue, propertyLines, fullPath, errors);
-            var fileLoggingMaxFiles = ReadOptionalIntInRange(root, "$", "file_logging_max_files", TargetServerDefaults.FileLoggingMaxFiles, 1, int.MaxValue, propertyLines, fullPath, errors);
+            var fileLogging = JsoncLineIndexer.ReadOptionalBool(root, "$", "file_logging", TargetServerDefaults.FileLogging, propertyLines, fullPath, errors);
+            var fileLoggingMaxMb = JsoncLineIndexer.ReadOptionalIntInRange(root, "$", "file_logging_max_file_size_mb", TargetServerDefaults.FileLoggingMaxFileSizeMb, 1, int.MaxValue, propertyLines, fullPath, errors);
+            var fileLoggingMaxFiles = JsoncLineIndexer.ReadOptionalIntInRange(root, "$", "file_logging_max_files", TargetServerDefaults.FileLoggingMaxFiles, 1, int.MaxValue, propertyLines, fullPath, errors);
 
             // Defaults (tier 2)
             var defaults = new InheritableSettings();
@@ -142,11 +142,11 @@ public static class SessionManifestLoader
             {
                 if (defaultsElement.ValueKind != JsonValueKind.Object)
                 {
-                    errors.Add(ErrorAt(fullPath, "$.defaults", "defaults", defaultsElement.GetRawText(), propertyLines, "defaults must be a JSON object."));
+                    errors.Add(JsoncLineIndexer.ErrorAt(fullPath, "$.defaults", "defaults", defaultsElement.GetRawText(), propertyLines, "defaults must be a JSON object."));
                 }
                 else
                 {
-                    ValidateAllowedAndDuplicateProperties(defaultsElement, "$.defaults", DefaultsProperties, propertyLines, fullPath, errors, rejectSessionOnly: true);
+                    JsoncLineIndexer.ValidateAllowedAndDuplicateProperties(defaultsElement, "$.defaults", DefaultsProperties, propertyLines, fullPath, errors, SessionOnlyProperties, "Property '{0}' is session-scoped only and cannot be set inside '{1}'.");
                     ReadInheritableSettings(defaultsElement, "$.defaults", defaults, propertyLines, fullPath, errors);
                 }
             }
@@ -163,7 +163,7 @@ public static class SessionManifestLoader
             }
             else if (serversElement.ValueKind != JsonValueKind.Array)
             {
-                errors.Add(ErrorAt(fullPath, "$.target_servers", "target_servers", serversElement.GetRawText(), propertyLines, "target_servers must be a JSON array."));
+                errors.Add(JsoncLineIndexer.ErrorAt(fullPath, "$.target_servers", "target_servers", serversElement.GetRawText(), propertyLines, "target_servers must be a JSON array."));
             }
             else
             {
@@ -185,7 +185,7 @@ public static class SessionManifestLoader
                     if (server is not null)
                     {
                         allServers.Add(server);
-                        serverLines.Add(GetLine(propertyLines, $"{path}.name") ?? GetLine(propertyLines, path) ?? 1);
+                        serverLines.Add(JsoncLineIndexer.GetLine(propertyLines, $"{path}.name") ?? JsoncLineIndexer.GetLine(propertyLines, path) ?? 1);
                         if (server.Enabled)
                         {
                             enabledCount++;
@@ -197,7 +197,7 @@ public static class SessionManifestLoader
 
                 if (enabledCount == 0)
                 {
-                    errors.Add(ErrorAt(fullPath, "$.target_servers", "target_servers", null, propertyLines, "target_servers must contain at least one enabled (enabled: true) Target Server."));
+                    errors.Add(JsoncLineIndexer.ErrorAt(fullPath, "$.target_servers", "target_servers", null, propertyLines, "target_servers must contain at least one enabled (enabled: true) Target Server."));
                 }
             }
 
@@ -324,25 +324,25 @@ public static class SessionManifestLoader
     {
         if (entry.ValueKind != JsonValueKind.Object)
         {
-            errors.Add(ErrorAt(fullPath, path, $"target_servers[{index}]", entry.GetRawText(), propertyLines, "Each target_servers entry must be a JSON object."));
+            errors.Add(JsoncLineIndexer.ErrorAt(fullPath, path, $"target_servers[{index}]", entry.GetRawText(), propertyLines, "Each target_servers entry must be a JSON object."));
             return null;
         }
 
-        ValidateAllowedAndDuplicateProperties(entry, path, ServerProperties, propertyLines, fullPath, errors, rejectSessionOnly: true);
+        JsoncLineIndexer.ValidateAllowedAndDuplicateProperties(entry, path, ServerProperties, propertyLines, fullPath, errors, SessionOnlyProperties, "Property '{0}' is session-scoped only and cannot be set inside '{1}'.");
 
-        var enabled = ReadOptionalBool(entry, path, "enabled", true, propertyLines, fullPath, errors);
+        var enabled = JsoncLineIndexer.ReadOptionalBool(entry, path, "enabled", true, propertyLines, fullPath, errors);
 
-        var nameRaw = ReadRequiredString(entry, path, "name", propertyLines, fullPath, errors, out var hasName);
+        var nameRaw = JsoncLineIndexer.ReadRequiredString(entry, path, "name", propertyLines, fullPath, errors, out var hasName);
         var name = nameRaw?.Trim() ?? string.Empty;
         if (hasName)
         {
             if (string.IsNullOrEmpty(name))
             {
-                errors.Add(ErrorAt(fullPath, $"{path}.name", "name", nameRaw, propertyLines, "Target Server name cannot be empty or whitespace."));
+                errors.Add(JsoncLineIndexer.ErrorAt(fullPath, $"{path}.name", "name", nameRaw, propertyLines, "Target Server name cannot be empty or whitespace."));
             }
             else if (seenServerNames.TryGetValue(name, out var firstIndex))
             {
-                errors.Add(ErrorAt(fullPath, $"{path}.name", "name", name, propertyLines, $"Duplicate Target Server name '{name}' (case-insensitive match with target_servers[{firstIndex}])."));
+                errors.Add(JsoncLineIndexer.ErrorAt(fullPath, $"{path}.name", "name", name, propertyLines, $"Duplicate Target Server name '{name}' (case-insensitive match with target_servers[{firstIndex}])."));
             }
             else
             {
@@ -350,14 +350,14 @@ public static class SessionManifestLoader
             }
         }
 
-        var protocolRaw = ReadRequiredString(entry, path, "protocol", propertyLines, fullPath, errors, out var hasProtocol);
+        var protocolRaw = JsoncLineIndexer.ReadRequiredString(entry, path, "protocol", propertyLines, fullPath, errors, out var hasProtocol);
         ProtocolKind protocol = ProtocolKind.ModbusTcp;
         if (hasProtocol && !ConfigurationParsingHelpers.TryParseProtocol(protocolRaw, out protocol))
         {
-            errors.Add(ErrorAt(fullPath, $"{path}.protocol", "protocol", protocolRaw, propertyLines, $"Invalid protocol '{protocolRaw}'. Expected ModbusTCP, ModbusRTU, or ModbusUDP."));
+            errors.Add(JsoncLineIndexer.ErrorAt(fullPath, $"{path}.protocol", "protocol", protocolRaw, propertyLines, $"Invalid protocol '{protocolRaw}'. Expected ModbusTCP, ModbusRTU, or ModbusUDP."));
         }
 
-        var serverIpRaw = ReadRequiredString(entry, path, "server_ip", propertyLines, fullPath, errors, out var hasServerIp);
+        var serverIpRaw = JsoncLineIndexer.ReadRequiredString(entry, path, "server_ip", propertyLines, fullPath, errors, out var hasServerIp);
         var serverIp = serverIpRaw?.Trim() ?? string.Empty;
         if (hasServerIp)
         {
@@ -365,11 +365,11 @@ public static class SessionManifestLoader
                 || ConfigurationParsingHelpers.ContainsWhitespaceOrControl(serverIp)
                 || Uri.CheckHostName(serverIp) == UriHostNameType.Unknown)
             {
-                errors.Add(ErrorAt(fullPath, $"{path}.server_ip", "server_ip", serverIpRaw, propertyLines, $"Invalid server_ip '{serverIpRaw}'. Expected an IPv4/IPv6 literal or valid DNS hostname."));
+                errors.Add(JsoncLineIndexer.ErrorAt(fullPath, $"{path}.server_ip", "server_ip", serverIpRaw, propertyLines, $"Invalid server_ip '{serverIpRaw}'. Expected an IPv4/IPv6 literal or valid DNS hostname."));
             }
         }
 
-        var unitIdInt = ReadRequiredIntInRange(entry, path, "server_protocol_address_id", 0, 255, propertyLines, fullPath, errors);
+        var unitIdInt = JsoncLineIndexer.ReadRequiredIntInRange(entry, path, "server_protocol_address_id", 0, 255, propertyLines, fullPath, errors, out _);
 
         string? tagPrefix = null;
         if (entry.TryGetProperty("tag_prefix", out var prefixEl))
@@ -380,14 +380,14 @@ public static class SessionManifestLoader
             }
             else if (prefixEl.ValueKind != JsonValueKind.String)
             {
-                errors.Add(ErrorAt(fullPath, $"{path}.tag_prefix", "tag_prefix", prefixEl.GetRawText(), propertyLines, "tag_prefix must be a string or null."));
+                errors.Add(JsoncLineIndexer.ErrorAt(fullPath, $"{path}.tag_prefix", "tag_prefix", prefixEl.GetRawText(), propertyLines, "tag_prefix must be a string or null."));
             }
             else
             {
                 var rawPrefix = prefixEl.GetString() ?? string.Empty;
                 if (rawPrefix.Length > 0 && ConfigurationParsingHelpers.ContainsWhitespaceOrControl(rawPrefix))
                 {
-                    errors.Add(ErrorAt(fullPath, $"{path}.tag_prefix", "tag_prefix", rawPrefix, propertyLines, $"tag_prefix '{rawPrefix}' cannot contain whitespace or control characters."));
+                    errors.Add(JsoncLineIndexer.ErrorAt(fullPath, $"{path}.tag_prefix", "tag_prefix", rawPrefix, propertyLines, $"tag_prefix '{rawPrefix}' cannot contain whitespace or control characters."));
                 }
                 else
                 {
@@ -396,17 +396,17 @@ public static class SessionManifestLoader
             }
         }
 
-        var rawCsvPath = ReadRequiredString(entry, path, "tag_mapping_csv", propertyLines, fullPath, errors, out var hasCsvPath);
+        var rawCsvPath = JsoncLineIndexer.ReadRequiredString(entry, path, "tag_mapping_csv", propertyLines, fullPath, errors, out var hasCsvPath);
         var resolvedCsvPath = string.Empty;
         if (hasCsvPath)
         {
             if (string.IsNullOrWhiteSpace(rawCsvPath))
             {
-                errors.Add(ErrorAt(fullPath, $"{path}.tag_mapping_csv", "tag_mapping_csv", rawCsvPath, propertyLines, "tag_mapping_csv cannot be empty or whitespace."));
+                errors.Add(JsoncLineIndexer.ErrorAt(fullPath, $"{path}.tag_mapping_csv", "tag_mapping_csv", rawCsvPath, propertyLines, "tag_mapping_csv cannot be empty or whitespace."));
             }
             else
             {
-                resolvedCsvPath = ResolveRelativePath(manifestDir, rawCsvPath.Trim());
+                resolvedCsvPath = JsoncLineIndexer.ResolveRelativePath(manifestDir, rawCsvPath.Trim());
             }
         }
 
@@ -475,14 +475,14 @@ public static class SessionManifestLoader
             }
             else if (clientIpEl.ValueKind != JsonValueKind.String)
             {
-                errors.Add(ErrorAt(fullPath, $"{objectPath}.client_ip", "client_ip", clientIpEl.GetRawText(), propertyLines, "client_ip must be an IPv4/IPv6 literal string or null."));
+                errors.Add(JsoncLineIndexer.ErrorAt(fullPath, $"{objectPath}.client_ip", "client_ip", clientIpEl.GetRawText(), propertyLines, "client_ip must be an IPv4/IPv6 literal string or null."));
             }
             else
             {
                 var raw = clientIpEl.GetString() ?? string.Empty;
                 if (!TryParseStrictIpLiteral(raw.Trim(), out var parsedIp))
                 {
-                    errors.Add(ErrorAt(fullPath, $"{objectPath}.client_ip", "client_ip", raw, propertyLines, $"Invalid client_ip '{raw}'. Must be an IPv4 or IPv6 literal address (not a hostname)."));
+                    errors.Add(JsoncLineIndexer.ErrorAt(fullPath, $"{objectPath}.client_ip", "client_ip", raw, propertyLines, $"Invalid client_ip '{raw}'. Must be an IPv4 or IPv6 literal address (not a hostname)."));
                 }
                 else
                 {
@@ -498,11 +498,11 @@ public static class SessionManifestLoader
             {
                 target.ClientPort = null;
             }
-            else if (TryReadInt32(clientPortEl, out var portVal))
+            else if (JsoncLineIndexer.TryReadInt32(clientPortEl, out var portVal))
             {
                 if (portVal is < 1 or > 65535)
                 {
-                    errors.Add(ErrorAt(fullPath, $"{objectPath}.client_port", "client_port", portVal.ToString(CultureInfo.InvariantCulture), propertyLines, $"client_port {portVal} must be between 1 and 65535."));
+                    errors.Add(JsoncLineIndexer.ErrorAt(fullPath, $"{objectPath}.client_port", "client_port", portVal.ToString(CultureInfo.InvariantCulture), propertyLines, $"client_port {portVal} must be between 1 and 65535."));
                 }
                 else
                 {
@@ -511,24 +511,24 @@ public static class SessionManifestLoader
             }
             else
             {
-                errors.Add(ErrorAt(fullPath, $"{objectPath}.client_port", "client_port", clientPortEl.GetRawText(), propertyLines, "client_port must be an integer (1..65535) or null."));
+                errors.Add(JsoncLineIndexer.ErrorAt(fullPath, $"{objectPath}.client_port", "client_port", clientPortEl.GetRawText(), propertyLines, "client_port must be an integer (1..65535) or null."));
             }
         }
 
-        target.ServerPort = ReadNullableIntInRange(obj, objectPath, "server_port", 1, 65535, propertyLines, fullPath, errors);
-        target.PollPeriodMs = ReadNullableIntInRange(obj, objectPath, "poll_period_ms", 1, int.MaxValue, propertyLines, fullPath, errors);
-        target.PollTimeoutMs = ReadNullableIntInRange(obj, objectPath, "poll_timeout_ms", 1, int.MaxValue, propertyLines, fullPath, errors);
-        target.PollRetries = ReadNullableIntInRange(obj, objectPath, "poll_retries", 0, int.MaxValue, propertyLines, fullPath, errors);
-        target.ConnectTimeoutMs = ReadNullableIntInRange(obj, objectPath, "connect_timeout_ms", 1, int.MaxValue, propertyLines, fullPath, errors);
-        target.ReconnectDelayMs = ReadNullableIntInRange(obj, objectPath, "reconnect_delay_ms", 0, int.MaxValue, propertyLines, fullPath, errors);
-        target.InterFrameDelayMs = ReadNullableIntInRange(obj, objectPath, "inter_frame_delay_ms", 0, int.MaxValue, propertyLines, fullPath, errors);
-        target.CoalesceMaxGap = ReadNullableIntInRange(obj, objectPath, "coalesce_max_gap", 0, int.MaxValue, propertyLines, fullPath, errors);
-        target.MaxRegistersPerRead = ReadNullableIntInRange(obj, objectPath, "max_registers_per_read", 1, 125, propertyLines, fullPath, errors);
-        target.MaxCoilsPerRead = ReadNullableIntInRange(obj, objectPath, "max_coils_per_read", 1, 2000, propertyLines, fullPath, errors);
-        target.ReadOnly = ReadNullableBool(obj, objectPath, "read_only", propertyLines, fullPath, errors);
-        target.ForceMultipleWrites = ReadNullableBool(obj, objectPath, "force_multiple_writes", propertyLines, fullPath, errors);
-        target.EnableTagHistory = ReadNullableBool(obj, objectPath, "enable_tag_history", propertyLines, fullPath, errors);
-        target.ShareConnection = ReadNullableBool(obj, objectPath, "share_connection", propertyLines, fullPath, errors);
+        target.ServerPort = JsoncLineIndexer.ReadNullableIntInRange(obj, objectPath, "server_port", 1, 65535, propertyLines, fullPath, errors);
+        target.PollPeriodMs = JsoncLineIndexer.ReadNullableIntInRange(obj, objectPath, "poll_period_ms", 1, int.MaxValue, propertyLines, fullPath, errors);
+        target.PollTimeoutMs = JsoncLineIndexer.ReadNullableIntInRange(obj, objectPath, "poll_timeout_ms", 1, int.MaxValue, propertyLines, fullPath, errors);
+        target.PollRetries = JsoncLineIndexer.ReadNullableIntInRange(obj, objectPath, "poll_retries", 0, int.MaxValue, propertyLines, fullPath, errors);
+        target.ConnectTimeoutMs = JsoncLineIndexer.ReadNullableIntInRange(obj, objectPath, "connect_timeout_ms", 1, int.MaxValue, propertyLines, fullPath, errors);
+        target.ReconnectDelayMs = JsoncLineIndexer.ReadNullableIntInRange(obj, objectPath, "reconnect_delay_ms", 0, int.MaxValue, propertyLines, fullPath, errors);
+        target.InterFrameDelayMs = JsoncLineIndexer.ReadNullableIntInRange(obj, objectPath, "inter_frame_delay_ms", 0, int.MaxValue, propertyLines, fullPath, errors);
+        target.CoalesceMaxGap = JsoncLineIndexer.ReadNullableIntInRange(obj, objectPath, "coalesce_max_gap", 0, int.MaxValue, propertyLines, fullPath, errors);
+        target.MaxRegistersPerRead = JsoncLineIndexer.ReadNullableIntInRange(obj, objectPath, "max_registers_per_read", 1, 125, propertyLines, fullPath, errors);
+        target.MaxCoilsPerRead = JsoncLineIndexer.ReadNullableIntInRange(obj, objectPath, "max_coils_per_read", 1, 2000, propertyLines, fullPath, errors);
+        target.ReadOnly = JsoncLineIndexer.ReadNullableBool(obj, objectPath, "read_only", propertyLines, fullPath, errors);
+        target.ForceMultipleWrites = JsoncLineIndexer.ReadNullableBool(obj, objectPath, "force_multiple_writes", propertyLines, fullPath, errors);
+        target.EnableTagHistory = JsoncLineIndexer.ReadNullableBool(obj, objectPath, "enable_tag_history", propertyLines, fullPath, errors);
+        target.ShareConnection = JsoncLineIndexer.ReadNullableBool(obj, objectPath, "share_connection", propertyLines, fullPath, errors);
     }
 
     private static void ValidateConnectionSharingAndPinnedPorts(
@@ -624,170 +624,6 @@ public static class SessionManifestLoader
         }
     }
 
-    private static void ValidateAllowedAndDuplicateProperties(
-        JsonElement obj,
-        string objectPath,
-        HashSet<string> allowedProperties,
-        Dictionary<string, int> propertyLines,
-        string fullPath,
-        List<ValidationError> errors,
-        bool rejectSessionOnly)
-    {
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var prop in obj.EnumerateObject())
-        {
-            var propPath = $"{objectPath}.{prop.Name}";
-            if (!seen.Add(prop.Name))
-            {
-                errors.Add(ErrorAt(fullPath, propPath, prop.Name, prop.Name, propertyLines, $"Duplicate JSON property '{prop.Name}'."));
-                continue;
-            }
-
-            if (rejectSessionOnly && SessionOnlyProperties.Contains(prop.Name))
-            {
-                errors.Add(ErrorAt(fullPath, propPath, prop.Name, prop.Value.GetRawText(), propertyLines, $"Property '{prop.Name}' is session-scoped only and cannot be set inside '{objectPath}'."));
-                continue;
-            }
-
-            if (!allowedProperties.Contains(prop.Name))
-            {
-                errors.Add(ErrorAt(fullPath, propPath, prop.Name, prop.Name, propertyLines, $"Unknown property '{prop.Name}'."));
-            }
-        }
-    }
-
-    private static string? ReadRequiredString(
-        JsonElement obj,
-        string objectPath,
-        string propertyName,
-        Dictionary<string, int> propertyLines,
-        string fullPath,
-        List<ValidationError> errors,
-        out bool valid)
-    {
-        if (!obj.TryGetProperty(propertyName, out var el))
-        {
-            errors.Add(ErrorAt(fullPath, objectPath, propertyName, null, propertyLines, $"Missing required property '{propertyName}'."));
-            valid = false;
-            return null;
-        }
-
-        if (el.ValueKind != JsonValueKind.String)
-        {
-            errors.Add(ErrorAt(fullPath, $"{objectPath}.{propertyName}", propertyName, el.GetRawText(), propertyLines, $"Property '{propertyName}' must be a string."));
-            valid = false;
-            return null;
-        }
-
-        valid = true;
-        return el.GetString();
-    }
-
-    private static bool ReadOptionalBool(
-        JsonElement obj,
-        string objectPath,
-        string propertyName,
-        bool defaultValue,
-        Dictionary<string, int> propertyLines,
-        string fullPath,
-        List<ValidationError> errors) =>
-        ReadNullableBool(obj, objectPath, propertyName, propertyLines, fullPath, errors) ?? defaultValue;
-
-    private static bool? ReadNullableBool(
-        JsonElement obj,
-        string objectPath,
-        string propertyName,
-        Dictionary<string, int> propertyLines,
-        string fullPath,
-        List<ValidationError> errors)
-    {
-        if (!obj.TryGetProperty(propertyName, out var el))
-        {
-            return null;
-        }
-
-        if (el.ValueKind == JsonValueKind.True)
-        {
-            return true;
-        }
-
-        if (el.ValueKind == JsonValueKind.False)
-        {
-            return false;
-        }
-
-        errors.Add(ErrorAt(fullPath, $"{objectPath}.{propertyName}", propertyName, el.GetRawText(), propertyLines, $"Property '{propertyName}' must be a boolean."));
-        return null;
-    }
-
-    private static int ReadOptionalIntInRange(
-        JsonElement obj,
-        string objectPath,
-        string propertyName,
-        int defaultValue,
-        int min,
-        int max,
-        Dictionary<string, int> propertyLines,
-        string fullPath,
-        List<ValidationError> errors) =>
-        ReadNullableIntInRange(obj, objectPath, propertyName, min, max, propertyLines, fullPath, errors) ?? defaultValue;
-
-    private static int ReadRequiredIntInRange(
-        JsonElement obj,
-        string objectPath,
-        string propertyName,
-        int min,
-        int max,
-        Dictionary<string, int> propertyLines,
-        string fullPath,
-        List<ValidationError> errors)
-    {
-        if (!obj.TryGetProperty(propertyName, out _))
-        {
-            errors.Add(ErrorAt(fullPath, objectPath, propertyName, null, propertyLines, $"Missing required property '{propertyName}'."));
-            return min;
-        }
-
-        return ReadNullableIntInRange(obj, objectPath, propertyName, min, max, propertyLines, fullPath, errors) ?? min;
-    }
-
-    private static int? ReadNullableIntInRange(
-        JsonElement obj,
-        string objectPath,
-        string propertyName,
-        int min,
-        int max,
-        Dictionary<string, int> propertyLines,
-        string fullPath,
-        List<ValidationError> errors)
-    {
-        if (!obj.TryGetProperty(propertyName, out var el))
-        {
-            return null;
-        }
-
-        if (!TryReadInt32(el, out var value))
-        {
-            errors.Add(ErrorAt(fullPath, $"{objectPath}.{propertyName}", propertyName, el.GetRawText(), propertyLines, $"Property '{propertyName}' must be an integer."));
-            return null;
-        }
-
-        if (value < min || value > max)
-        {
-            var rangeText = max == int.MaxValue ? $">= {min}" : $"between {min} and {max}";
-            errors.Add(ErrorAt(fullPath, $"{objectPath}.{propertyName}", propertyName, value.ToString(CultureInfo.InvariantCulture), propertyLines, $"Property '{propertyName}' value {value} must be {rangeText}."));
-            return null;
-        }
-
-        return value;
-    }
-
-    private static bool TryReadInt32(JsonElement el, out int value)
-    {
-        value = 0;
-        return el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out value);
-    }
-
     private static bool TryParseStrictIpLiteral(string text, out IPAddress ipAddress)
     {
         ipAddress = IPAddress.None;
@@ -797,17 +633,6 @@ public static class SessionManifestLoader
         }
 
         return IPAddress.TryParse(text, out ipAddress!);
-    }
-
-    private static string ResolveRelativePath(string manifestDir, string rawPath)
-    {
-        var normalized = OperatingSystem.IsWindows()
-            ? rawPath.Replace('/', Path.DirectorySeparatorChar)
-            : rawPath.Replace('\\', Path.DirectorySeparatorChar);
-
-        return Path.IsPathRooted(normalized)
-            ? Path.GetFullPath(normalized)
-            : Path.GetFullPath(Path.Combine(manifestDir, normalized));
     }
 
     private static (string CanonicalJson, string Sha256Hex) BuildCanonicalJsonAndHash(JsonDocument document)
@@ -824,125 +649,6 @@ public static class SessionManifestLoader
         var canonicalJson = Encoding.UTF8.GetString(bytes);
         return (canonicalJson, shaHex);
     }
-
-    private static Dictionary<string, int> IndexPropertyLines(ReadOnlySpan<byte> utf8Bytes)
-    {
-        var map = new Dictionary<string, int>(StringComparer.Ordinal);
-        var reader = new Utf8JsonReader(utf8Bytes, new JsonReaderOptions
-        {
-            CommentHandling = JsonCommentHandling.Skip,
-            AllowTrailingCommas = true,
-        });
-
-        var stack = new Stack<ContainerFrame>();
-        string? pendingProperty = null;
-
-        while (reader.Read())
-        {
-            var tokenLine = CountLineNumber(utf8Bytes, (int)reader.TokenStartIndex);
-            switch (reader.TokenType)
-            {
-                case JsonTokenType.StartObject:
-                    var objPath = PushPath(stack, ref pendingProperty);
-                    map.TryAdd(objPath, tokenLine);
-                    stack.Push(new ContainerFrame(objPath, IsArray: false, NextIndex: 0));
-                    break;
-                case JsonTokenType.EndObject:
-                    if (stack.Count > 0)
-                    {
-                        stack.Pop();
-                    }
-
-                    break;
-                case JsonTokenType.StartArray:
-                    var arrPath = PushPath(stack, ref pendingProperty);
-                    map.TryAdd(arrPath, tokenLine);
-                    stack.Push(new ContainerFrame(arrPath, IsArray: true, NextIndex: 0));
-                    break;
-                case JsonTokenType.EndArray:
-                    if (stack.Count > 0)
-                    {
-                        stack.Pop();
-                    }
-
-                    break;
-                case JsonTokenType.PropertyName:
-                    var name = reader.GetString() ?? string.Empty;
-                    pendingProperty = name;
-                    if (stack.Count > 0)
-                    {
-                        var propPath = $"{stack.Peek().Path}.{name}";
-                        map.TryAdd(propPath, tokenLine);
-                    }
-
-                    break;
-                default:
-                    if (stack.Count > 0 && stack.Peek().IsArray)
-                    {
-                        var top = stack.Pop();
-                        map.TryAdd($"{top.Path}[{top.NextIndex}]", tokenLine);
-                        stack.Push(top with { NextIndex = top.NextIndex + 1 });
-                    }
-
-                    pendingProperty = null;
-                    break;
-            }
-        }
-
-        return map;
-    }
-
-    private static string PushPath(Stack<ContainerFrame> stack, ref string? pendingProperty)
-    {
-        if (stack.Count == 0)
-        {
-            pendingProperty = null;
-            return "$";
-        }
-
-        var parent = stack.Peek();
-        if (parent.IsArray)
-        {
-            stack.Pop();
-            var path = $"{parent.Path}[{parent.NextIndex}]";
-            stack.Push(parent with { NextIndex = parent.NextIndex + 1 });
-            pendingProperty = null;
-            return path;
-        }
-
-        var prop = pendingProperty ?? string.Empty;
-        pendingProperty = null;
-        return $"{parent.Path}.{prop}";
-    }
-
-    private static int CountLineNumber(ReadOnlySpan<byte> utf8Bytes, int byteIndex)
-    {
-        var line = 1;
-        var limit = Math.Min(byteIndex, utf8Bytes.Length);
-        for (var i = 0; i < limit; i++)
-        {
-            if (utf8Bytes[i] == (byte)'\n')
-            {
-                line++;
-            }
-        }
-
-        return line;
-    }
-
-    private static int? GetLine(Dictionary<string, int> propertyLines, string path) =>
-        propertyLines.TryGetValue(path, out var line) ? line : null;
-
-    private static ValidationError ErrorAt(
-        string fullPath,
-        string jsonPath,
-        string column,
-        string? value,
-        Dictionary<string, int> propertyLines,
-        string message) =>
-        new(fullPath, GetLine(propertyLines, jsonPath), column, value, message);
-
-    private readonly record struct ContainerFrame(string Path, bool IsArray, int NextIndex);
 
     private sealed class InheritableSettings
     {

@@ -17,6 +17,12 @@ public static class IpsEventIds
     public static readonly EventId CliUnexpectedError = new(1002, nameof(CliUnexpectedError));
     public static readonly EventId SessionStarted = new(1100, nameof(SessionStarted));
     public static readonly EventId SessionStopped = new(1101, nameof(SessionStopped));
+    public static readonly EventId BatchStarted = new(1200, nameof(BatchStarted));
+    public static readonly EventId BatchCompleted = new(1201, nameof(BatchCompleted));
+    public static readonly EventId BatchStepCompleted = new(1202, nameof(BatchStepCompleted));
+    public static readonly EventId BatchStepFailed = new(1203, nameof(BatchStepFailed));
+    public static readonly EventId BatchPollingAlreadyActive = new(1204, nameof(BatchPollingAlreadyActive));
+    public static readonly EventId BatchPollingSkippedNoReadableTags = new(1205, nameof(BatchPollingSkippedNoReadableTags));
 
     // 2000–2999: Modbus Transport / Connection / Polling
     public static readonly EventId ModbusTransactionCompleted = new(2000, nameof(ModbusTransactionCompleted));
