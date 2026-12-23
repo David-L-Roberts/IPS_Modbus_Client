@@ -1,0 +1,31 @@
+{
+  // Sample Session Manifest for offline validation and smoke checks.
+  "schema_version": "1.0",
+  "session_name": "Sample_Commissioning_Session",
+  "defaults": {
+    "connect_timeout_ms": 3000,
+    "reconnect_delay_ms": 5000,
+    "inter_frame_delay_ms": 0,
+    "coalesce_max_gap": 4,
+    "max_registers_per_read": 125,
+    "max_coils_per_read": 2000,
+    "force_multiple_writes": false,
+    "enable_tag_history": false
+  },
+  "target_servers": [
+    {
+      "enabled": true,
+      "name": "Sample_PLC",
+      "protocol": "ModbusTCP",
+      "server_ip": "127.0.0.1",
+      "server_port": 502,
+      "server_protocol_address_id": 1,
+      "poll_period_ms": 1000,
+      "poll_timeout_ms": 500,
+      "poll_retries": 1,
+      "read_only": false,
+      "tag_prefix": "Sample_",
+      "tag_mapping_csv": "tag_mapping.csv"
+    }
+  ]
+}

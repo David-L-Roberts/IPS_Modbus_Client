@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>Ips.Modbus.Client.IntegrationTests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Ips.Modbus.Protocol\Ips.Modbus.Protocol.csproj" />
+    <ProjectReference Include="..\..\src\Ips.Modbus.Client.Core\Ips.Modbus.Client.Core.csproj" />
+    <ProjectReference Include="..\..\src\Ips.Modbus.Client.Persistence\Ips.Modbus.Client.Persistence.csproj" />
+    <ProjectReference Include="..\..\src\Ips.Modbus.Client.Cli\Ips.Modbus.Client.Cli.csproj" />
+    <ProjectReference Include="..\Ips.Modbus.TestSupport\Ips.Modbus.TestSupport.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="coverlet.collector" />
+    <PackageReference Include="Npgsql" />
+  </ItemGroup>
+</Project>

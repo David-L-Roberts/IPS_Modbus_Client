@@ -1,0 +1,8 @@
+Protocol,Address,TagName,Access,DataType,Endianness,ScaleMultiplier,ScaleOffset,Units,PollMultiplier,HistoryMode,HistoryDeadband,HistoryMinSampleTimeMs,HistoryMaxSampleTimeMs,Description
+ModbusTCP,COIL:0,PumpEnable,RW,BOOL,ABCD,1,0,NA,1,OnChange,NA,NA,NA,Pump enable coil
+ModbusTCP,DI:0,PumpFault,RO,BOOL,ABCD,1,0,NA,1,OnChange,NA,NA,NA,Pump fault discrete input
+ModbusTCP,HR:0,SpeedSetpoint,RW,UINT16,ABCD,0.1,0,%,1,OnChange,0.5,500,10000,Speed setpoint
+ModbusTCP,HR:10.0,RemoteMode,RW,BOOL,ABCD,1,0,NA,1,OnChange,NA,NA,NA,Bit 0 remote mode control
+ModbusTCP,IR:0,ActivePower,RO,FLOAT32,ABCD,1,0,kW,1,EveryPoll,NA,NA,NA,Active power measurement
+ModbusTCP,IR:2,EnergyCounter,RO,UINT64,ABCD,1,0,Wh,2,OnChange,1,1000,60000,Cumulative energy counter
+ModbusTCP,IR:6,StatusWord,RO,HEX16,ABCD,1,0,NA,1,OnChange,NA,NA,NA,Device status hex word

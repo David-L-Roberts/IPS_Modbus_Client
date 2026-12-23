@@ -1,0 +1,13 @@
+{
+  "Servers": {
+    "1": {
+      "Name": "IPS TimescaleDB (Local)",
+      "Group": "Servers",
+      "Host": "timescaledb",
+      "Port": 5432,
+      "MaintenanceDB": "ips_modbus",
+      "Username": "ips_dev",
+      "SSLMode": "prefer"
+    }
+  }
+}

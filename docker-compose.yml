@@ -1,0 +1,36 @@
+services:
+  timescaledb:
+    image: timescale/timescaledb:latest-pg16
+    ports:
+      - "${IPS_DB_PORT:-5432}:5432"
+    environment:
+      POSTGRES_DB: ${IPS_DB_NAME:-ips_modbus}
+      POSTGRES_USER: ${IPS_DB_USER:-ips_dev}
+      POSTGRES_PASSWORD: ${IPS_DB_PASSWORD:-ips_dev_password}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${IPS_DB_USER:-ips_dev} -d ${IPS_DB_NAME:-ips_modbus}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    volumes:
+      - timescaledb_data:/var/lib/postgresql/data
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    ports:
+      - "5050:80"
+    depends_on:
+      timescaledb:
+        condition: service_healthy
+    environment:
+      PGADMIN_DEFAULT_EMAIL: ${PGADMIN_DEFAULT_EMAIL:-admin@ips.local}
+      PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_DEFAULT_PASSWORD:-admin}
+      PGADMIN_SERVER_JSON_FILE: /pgadmin4/servers.json
+    volumes:
+      - ./docker/pgConfigs/servers.json:/pgadmin4/servers.json:ro
+      - pgadmin_data:/var/lib/pgadmin
+
+volumes:
+  timescaledb_data:
+  pgadmin_data:

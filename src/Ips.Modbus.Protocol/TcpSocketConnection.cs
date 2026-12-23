@@ -36,8 +36,10 @@ internal sealed class TcpSocketConnection(
             }
         }
 
-        stream.Dispose();
+        // Dispose socket before stream on fault so NetworkStream.Dispose() cannot send a graceful
+        // TCP FIN via Socket.Shutdown(Both) and defeat LingerOption(true, 0) RST-on-fault.
         socket.Dispose();
+        stream.Dispose();
     }
 
     public async ValueTask DisposeAsync()
