@@ -159,6 +159,7 @@ public sealed class BatchRunner : IAsyncDisposable
     public async Task<BatchRunResult> ExecuteAsync(
         Func<BatchStepResult, Task>? onStepCompleted = null,
         Func<SessionPollEvent, Task>? onPollCycle = null,
+        Func<(string ErrorCategory, string ErrorMessage, int ExitCode)?>? cancellationReasonProvider = null,
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -168,6 +169,7 @@ public sealed class BatchRunner : IAsyncDisposable
         var effectiveOnErrorToken = BatchTokens.ToPolicyToken(_batch.EffectiveOnError);
         var stepResults = new List<BatchStepResult>(_batch.Steps.Count);
         int? firstFailureExitCode = null;
+        int? externalAbortExitCode = null;
         var interrupted = false;
 
         using var batchRunActivity = _telemetry?.StartBatchRunActivity(
@@ -222,6 +224,11 @@ public sealed class BatchRunner : IAsyncDisposable
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
                     interrupted = true;
+                    var extReason = cancellationReasonProvider?.Invoke();
+                    var errorCategory = extReason?.ErrorCategory ?? "Interrupted";
+                    var errorMessage = extReason?.ErrorMessage ?? "Cancelled by SIGINT/SIGTERM.";
+                    var cancelExitCode = extReason?.ExitCode ?? ExitInterrupted;
+                    externalAbortExitCode = cancelExitCode;
                     var elapsedMs = RoundMs(_timeProvider.GetElapsedTime(stepStartTicks));
                     result = new BatchStepResult(
                         step.Index,
@@ -238,13 +245,13 @@ public sealed class BatchRunner : IAsyncDisposable
                         Units: null,
                         Expected: null,
                         Verified: null,
-                        ErrorCategory: "Interrupted",
-                        Error: "Cancelled by SIGINT/SIGTERM.",
-                        Detail: "cancelled",
+                        ErrorCategory: errorCategory,
+                        Error: errorMessage,
+                        Detail: extReason is not null ? errorMessage : "cancelled",
                         Items: null,
-                        ExitCode: ExitInterrupted);
+                        ExitCode: cancelExitCode);
                     stepResults.Add(result);
-                    _telemetry?.CompleteBatchStepActivity(stepActivity, succeeded: false, "skipped", elapsedMs, "Interrupted", result.Error);
+                    _telemetry?.CompleteBatchStepActivity(stepActivity, succeeded: false, "skipped", elapsedMs, errorCategory, result.Error);
                     if (onStepCompleted is not null)
                     {
                         await onStepCompleted(result).ConfigureAwait(false);
@@ -302,7 +309,7 @@ public sealed class BatchRunner : IAsyncDisposable
         var passed = stepResults.Count(static s => s.Status == BatchStepStatus.Passed);
         var failed = stepResults.Count(static s => s.Status == BatchStepStatus.Failed);
         var skipped = stepResults.Count(static s => s.Status == BatchStepStatus.Skipped);
-        var exitCode = interrupted ? ExitInterrupted : (firstFailureExitCode ?? ExitSuccess);
+        var exitCode = interrupted ? (externalAbortExitCode ?? ExitInterrupted) : (firstFailureExitCode ?? ExitSuccess);
         var runSucceeded = exitCode == ExitSuccess;
 
         _telemetry?.CompleteBatchRunActivity(batchRunActivity, runSucceeded, passed, failed, skipped, exitCode);
@@ -1198,11 +1205,16 @@ public sealed class BatchRunner : IAsyncDisposable
                     {
                         continue;
                     }
+
+                    return SingleReadOutcome.Fail(retryOffline.Quality, "Offline", retryOffline.Reason, ExitTransportError);
                 }
-                else
+
+                if (connection.TryGetOfflineEvent(out var offlineEvt) && offlineEvt is not null)
                 {
-                    continue;
+                    return SingleReadOutcome.Fail(offlineEvt.Quality, "Offline", offlineEvt.Reason, ExitTransportError);
                 }
+
+                continue;
             }
 
             var quality = result.OutcomeKind == ModbusOutcomeKind.Timeout

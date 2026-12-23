@@ -267,6 +267,53 @@ public sealed class BatchRunnerTests : IDisposable
         Assert.Empty(duplicateKeys);
     }
 
+    [Fact]
+    public async Task RawMaskWriteAndVerifyDelayRetriesSucceedAfterTransientMismatch()
+    {
+        var manifestPath = CreateSingleServerManifest(pollPeriodMs: 1000, enableHistory: false);
+        var batchPath = WriteFile("mask_verify.jsonc", """
+            {
+              "schema_version": "1.0",
+              "steps": [
+                { "name": "mask_bit", "op": "write", "fc": 22, "addr": 5, "and_mask": "0xFFFE", "or_mask": "0x0001", "verify": true, "verify_delay_ms": 100, "verify_retries": 1 }
+              ]
+            }
+            """);
+
+        var load = BatchScriptLoader.LoadFromFile(batchPath, manifestPath);
+        Assert.True(load.IsValid);
+
+        var time = new FakeTimeProvider(FixedNow);
+        await using var server = new InMemoryModbusTcpServer(time);
+        server.HoldingRegisters[5] = 0x0010;
+
+        var readAttempts = 0;
+        server.ResponseSelector = req =>
+        {
+            if (req.FunctionCode == (byte)ModbusFunctionCode.ReadHoldingRegisters)
+            {
+                readAttempts++;
+                if (readAttempts == 1)
+                {
+                    // First verify read-back returns stale word before device settles.
+                    return ScriptedServerResponse.ReadHoldingRegisters(0x0010);
+                }
+            }
+
+            return null;
+        };
+
+        await using var runner = new BatchRunner(load.Batch!, null, null, server, time, new RecordingDiagnosticsSink());
+        var runTask = runner.ExecuteAsync();
+        await WaitUntilAsync(() => runTask.IsCompleted, time, TimeSpan.FromMilliseconds(100));
+        var result = await runTask;
+
+        Assert.True(result.Succeeded, result.Steps[0].Error);
+        Assert.Equal(2, readAttempts);
+        Assert.Equal(true, result.Steps[0].Verified);
+        Assert.Equal((ushort)0x0011, server.HoldingRegisters[5]);
+    }
+
     private string CreateSingleServerManifest(int pollPeriodMs, bool enableHistory, int reconnectDelayMs = 5000, int pollRetries = 1)
     {
         WriteFile("tags.csv", string.Join(

@@ -436,6 +436,13 @@ internal static class BatchCommandBuilder
                         pollSink?.WriteCycle(ev.Cycle);
                         return Task.CompletedTask;
                     },
+                    cancellationReasonProvider: () =>
+                    {
+                        var fatal = Volatile.Read(ref fatalDbFailure);
+                        return fatal is null
+                            ? null
+                            : ("DatabaseError", obs.Redactor.Redact(fatal.Message), ExitCodes.DatabaseError);
+                    },
                     cancellationToken: batchCts.Token).ConfigureAwait(false);
 
                 if (Volatile.Read(ref fatalDbFailure) is { } fatalEx)
