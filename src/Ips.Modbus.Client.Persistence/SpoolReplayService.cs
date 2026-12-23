@@ -148,7 +148,7 @@ public sealed class SpoolReplayService
 
                         var count = Math.Min(replayBatchSize, writes.Count - offset);
                         var chunk = Slice(writes, offset, count);
-                        var outcome = await ExecuteWriteChunkAsync(chunk, ct).ConfigureAwait(false);
+                        var outcome = await ExecuteWriteChunkAsync(sessionIdText, chunk, ct).ConfigureAwait(false);
                         if (outcome.Kind == ChunkOutcomeKind.Succeeded)
                         {
                             segWritten += count;
@@ -196,7 +196,7 @@ public sealed class SpoolReplayService
 
                         var count = Math.Min(replayBatchSize, samples.Count - offset);
                         var chunk = Slice(samples, offset, count);
-                        var outcome = await ExecuteSampleChunkAsync(chunk, ct).ConfigureAwait(false);
+                        var outcome = await ExecuteSampleChunkAsync(sessionIdText, chunk, ct).ConfigureAwait(false);
                         if (outcome.Kind == ChunkOutcomeKind.Succeeded)
                         {
                             segWritten += count;
@@ -288,7 +288,7 @@ public sealed class SpoolReplayService
         }
     }
 
-    private async Task<ChunkOutcome> ExecuteSampleChunkAsync(TagSampleRecord[] chunk, CancellationToken ct)
+    private async Task<ChunkOutcome> ExecuteSampleChunkAsync(string sessionIdText, TagSampleRecord[] chunk, CancellationToken ct)
     {
         try
         {
@@ -302,11 +302,11 @@ public sealed class SpoolReplayService
         }
         catch (Exception ex)
         {
-            return ClassifyChunkFailure(ex, "samples", chunk.Length);
+            return ClassifyChunkFailure(sessionIdText, ex, "samples", chunk.Length);
         }
     }
 
-    private async Task<ChunkOutcome> ExecuteWriteChunkAsync(WriteAuditRecord[] chunk, CancellationToken ct)
+    private async Task<ChunkOutcome> ExecuteWriteChunkAsync(string sessionIdText, WriteAuditRecord[] chunk, CancellationToken ct)
     {
         try
         {
@@ -321,11 +321,11 @@ public sealed class SpoolReplayService
         catch (Exception ex)
         {
             _telemetry?.RecordDbWritesAudited(chunk.Length, "failed");
-            return ClassifyChunkFailure(ex, "writes", chunk.Length);
+            return ClassifyChunkFailure(sessionIdText, ex, "writes", chunk.Length);
         }
     }
 
-    private ChunkOutcome ClassifyChunkFailure(Exception ex, string recordKind, int count)
+    private ChunkOutcome ClassifyChunkFailure(string sessionIdText, Exception ex, string recordKind, int count)
     {
         var classification = DbErrorClassifier.Classify(ex);
         var redacted = _redactor.Redact(classification.Reason);
@@ -342,7 +342,7 @@ public sealed class SpoolReplayService
             IpsLogMessages.DbResourcePressureAlert(_logger, classification.SqlState ?? string.Empty, redacted);
         }
 
-        IpsLogMessages.DbReplayFailed(_logger, string.Empty, redacted);
+        IpsLogMessages.DbReplayFailed(_logger, sessionIdText, redacted);
         return ChunkOutcome.Failed(redacted);
     }
 

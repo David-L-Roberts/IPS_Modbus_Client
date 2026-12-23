@@ -59,9 +59,9 @@ public static class IpsEventIds
     public static readonly EventId DbShutdownSummary = new(4015, nameof(DbShutdownSummary));
     public static readonly EventId DbShutdownSpooledNotice = new(4016, nameof(DbShutdownSpooledNotice));
     public static readonly EventId DbSpoolReplay = new(4100, nameof(DbSpoolReplay));
-    public static readonly EventId DbReplaySegmentCompleted = new(4100, nameof(DbReplaySegmentCompleted));
-    public static readonly EventId DbReplaySessionCompleted = new(4101, nameof(DbReplaySessionCompleted));
-    public static readonly EventId DbReplayFailed = new(4102, nameof(DbReplayFailed));
+    public static readonly EventId DbReplaySegmentCompleted = new(4101, nameof(DbReplaySegmentCompleted));
+    public static readonly EventId DbReplaySessionCompleted = new(4102, nameof(DbReplaySessionCompleted));
+    public static readonly EventId DbReplayFailed = new(4103, nameof(DbReplayFailed));
 
     // 5000–5999: Logging / Diagnostics
     public static readonly EventId FileLoggingStarted = new(5000, nameof(FileLoggingStarted));

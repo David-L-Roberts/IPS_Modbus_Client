@@ -373,7 +373,7 @@ public static partial class IpsLogMessages
         string spool_dir);
 
     [LoggerMessage(
-        EventId = 4100,
+        EventId = 4101,
         Level = LogLevel.Information,
         Message = "Replayed Outage Spool segment session_id={session_id} segment_name={segment_name} record_kind={record_kind} rows_replayed={rows_replayed}")]
     public static partial void DbReplaySegmentCompleted(
@@ -384,7 +384,7 @@ public static partial class IpsLogMessages
         long rows_replayed);
 
     [LoggerMessage(
-        EventId = 4101,
+        EventId = 4102,
         Level = LogLevel.Information,
         Message = "Completed Outage Spool replay for session_id={session_id} session_name={session_name} segments_replayed={segments_replayed} samples_replayed={samples_replayed} writes_replayed={writes_replayed}")]
     public static partial void DbReplaySessionCompleted(
@@ -396,7 +396,7 @@ public static partial class IpsLogMessages
         long writes_replayed);
 
     [LoggerMessage(
-        EventId = 4102,
+        EventId = 4103,
         Level = LogLevel.Error,
         Message = "Outage Spool replay failed session_id={session_id}: {reason}")]
     public static partial void DbReplayFailed(ILogger logger, string session_id, string reason);

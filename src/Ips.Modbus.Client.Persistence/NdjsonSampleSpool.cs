@@ -287,7 +287,7 @@ public sealed class NdjsonSampleSpool : ISampleSpool
         var effectiveSegmentCap = GetEffectiveSegmentCap();
 
         SegmentEntry? active = FindOpenSegment(index, kind);
-        StreamWriter? writer = null;
+        FileStream? stream = null;
 
         try
         {
@@ -297,9 +297,9 @@ public sealed class NdjsonSampleSpool : ISampleSpool
 
                 if (active is null || (active.SizeBytes > 0 && active.SizeBytes + lineBytes.Length > effectiveSegmentCap))
                 {
-                    writer?.Flush();
-                    writer?.Dispose();
-                    writer = null;
+                    stream?.Flush();
+                    stream?.Dispose();
+                    stream = null;
 
                     if (active is not null)
                     {
@@ -309,22 +309,17 @@ public sealed class NdjsonSampleSpool : ISampleSpool
                     active = CreateSegment(index, kind, sessionDir);
                 }
 
-                if (writer is null)
-                {
-                    var stream = new FileStream(active.FullPath, FileMode.Append, FileAccess.Write, FileShare.Read);
-                    writer = new StreamWriter(stream, Utf8NoBom) { AutoFlush = false };
-                }
-
-                writer.BaseStream.Write(lineBytes, 0, lineBytes.Length);
+                stream ??= new FileStream(active.FullPath, FileMode.Append, FileAccess.Write, FileShare.Read);
+                stream.Write(lineBytes, 0, lineBytes.Length);
                 active.SizeBytes += lineBytes.Length;
                 active.RowCount++;
             }
 
-            writer?.Flush();
+            stream?.Flush();
         }
         finally
         {
-            writer?.Dispose();
+            stream?.Dispose();
         }
 
         var evictedSamples = 0L;

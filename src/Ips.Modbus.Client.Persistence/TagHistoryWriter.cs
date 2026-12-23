@@ -367,7 +367,7 @@ public sealed class TagHistoryWriter : ITagHistoryWriter
                 {
                     if (session is not null)
                     {
-                        RecordShutdownSummary(session, finalStatus, hasPendingSpool: false, spoolPath: null);
+                        RecordShutdownSummary(session, hasPendingSpool: false, spoolPath: null);
                     }
 
                     System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(_fatalException ?? ex).Throw();
@@ -392,7 +392,7 @@ public sealed class TagHistoryWriter : ITagHistoryWriter
         if (shouldDumpToSpool)
         {
             var spoolPath = await DumpRemainingToSpoolAsync(completedSession).ConfigureAwait(false);
-            RecordShutdownSummary(session, finalStatus, hasPendingSpool: _hasPendingSpoolData || spoolPath is not null, spoolPath);
+            RecordShutdownSummary(session, hasPendingSpool: _hasPendingSpoolData || spoolPath is not null, spoolPath);
             return;
         }
 
@@ -415,12 +415,12 @@ public sealed class TagHistoryWriter : ITagHistoryWriter
                     WritesAudited);
             }
 
-            RecordShutdownSummary(session, finalStatus, hasPendingSpool: false, spoolPath: null);
+            RecordShutdownSummary(session, hasPendingSpool: false, spoolPath: null);
         }
         catch (OperationCanceledException)
         {
             var spoolPath = await DumpRemainingToSpoolAsync(completedSession).ConfigureAwait(false);
-            RecordShutdownSummary(session, finalStatus, hasPendingSpool: _hasPendingSpoolData || spoolPath is not null, spoolPath);
+            RecordShutdownSummary(session, hasPendingSpool: _hasPendingSpoolData || spoolPath is not null, spoolPath);
         }
         catch (Exception ex)
         {
@@ -429,7 +429,7 @@ public sealed class TagHistoryWriter : ITagHistoryWriter
             {
                 TransitionToDegraded(_redactor.Redact($"completion failed: {classification.Reason}"));
                 var spoolPath = await DumpRemainingToSpoolAsync(completedSession).ConfigureAwait(false);
-                RecordShutdownSummary(session, finalStatus, hasPendingSpool: _hasPendingSpoolData || spoolPath is not null, spoolPath);
+                RecordShutdownSummary(session, hasPendingSpool: _hasPendingSpoolData || spoolPath is not null, spoolPath);
                 return;
             }
 
@@ -754,108 +754,141 @@ public sealed class TagHistoryWriter : ITagHistoryWriter
             }
         }
 
-        // 2) Replay spool segments chronologically (whole-segment commit-then-delete).
-        if (_spool is not null && !_spoolDisabledDueToError && _hasPendingSpoolData)
-        {
-            try
-            {
-                await FlushPendingSpillToDiskAsync(ct).ConfigureAwait(false);
-
-                while (true)
-                {
-                    var segments = await _spool.ListSegmentsAsync(session.SessionId, ct).ConfigureAwait(false);
-                    if (segments.Count == 0)
-                    {
-                        break;
-                    }
-
-                    foreach (var segment in segments)
-                    {
-                        EmitOutageSummaryIfDue(_timeProvider.GetUtcNow());
-                        var replayed = await ReplaySingleSegmentAsync(session, segment, ct).ConfigureAwait(false);
-                        if (!replayed)
-                        {
-                            return;
-                        }
-
-                        await _spool.DeleteSegmentAsync(session.SessionId, segment, ct).ConfigureAwait(false);
-                        UpdateSpoolBytes(session.SessionId);
-                    }
-                }
-
-                // Clean up session folder automatically once all segments are committed.
-                await _spool.DeleteSessionAsync(session.SessionId, ct).ConfigureAwait(false);
-                _spoolMetadataSaved = false;
-                _hasPendingSpoolData = false;
-                Interlocked.Exchange(ref _cachedSpoolBytes, 0);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                DisableSpoolAfterDiskError(session.SessionId, ex);
-            }
-        }
-
-        // 3) Drain buffered memory backlog in throttled replay batches (writes first, then samples).
         var replayBatchSize = Math.Max(1, _options.ReplayBatchSize);
         var replayDelay = TimeSpan.FromMilliseconds(Math.Max(0, _options.ReplayBatchDelayMs));
         var firstBatch = true;
 
         while (true)
         {
-            WriteAuditRecord[] writeBatch;
-            lock (_queueLock)
+            // 2) Flush any newly spilled overflow items and replay spool segments chronologically
+            //    (whole-segment commit-then-delete) before draining memory backlog so live overflow
+            //    during replay is never stranded when returning to Healthy.
+            if (_spool is not null && !_spoolDisabledDueToError && (_hasPendingSpoolData || HasPendingSpill()))
             {
-                writeBatch = DrainWriteQueueLocked(replayBatchSize);
+                try
+                {
+                    await FlushPendingSpillToDiskAsync(ct).ConfigureAwait(false);
+
+                    while (_hasPendingSpoolData)
+                    {
+                        var segments = await _spool.ListSegmentsAsync(session.SessionId, ct).ConfigureAwait(false);
+                        if (segments.Count == 0)
+                        {
+                            // Check for overflow spilled while listing/replaying before cleaning up folder.
+                            if (HasPendingSpill())
+                            {
+                                await FlushPendingSpillToDiskAsync(ct).ConfigureAwait(false);
+                                continue;
+                            }
+
+                            break;
+                        }
+
+                        foreach (var segment in segments)
+                        {
+                            EmitOutageSummaryIfDue(_timeProvider.GetUtcNow());
+                            var replayed = await ReplaySingleSegmentAsync(session, segment, ct).ConfigureAwait(false);
+                            if (!replayed)
+                            {
+                                return;
+                            }
+
+                            await _spool.DeleteSegmentAsync(session.SessionId, segment, ct).ConfigureAwait(false);
+                            UpdateSpoolBytes(session.SessionId);
+                        }
+
+                        if (HasPendingSpill())
+                        {
+                            await FlushPendingSpillToDiskAsync(ct).ConfigureAwait(false);
+                        }
+                    }
+
+                    if (_hasPendingSpoolData && !HasPendingSpill())
+                    {
+                        // Clean up session folder automatically once all segments are committed.
+                        await _spool.DeleteSessionAsync(session.SessionId, ct).ConfigureAwait(false);
+                        _spoolMetadataSaved = false;
+                        _hasPendingSpoolData = false;
+                        Interlocked.Exchange(ref _cachedSpoolBytes, 0);
+                    }
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    DisableSpoolAfterDiskError(session.SessionId, ex);
+                }
+            }
+            else if (HasPendingSpill())
+            {
+                DropPendingSpillQueuesAsOverflow();
             }
 
-            if (writeBatch.Length == 0)
+            // 3) Drain buffered memory backlog in throttled replay batches (writes first, then samples).
+            while (true)
             {
-                break;
+                WriteAuditRecord[] writeBatch;
+                lock (_queueLock)
+                {
+                    writeBatch = DrainWriteQueueLocked(replayBatchSize);
+                }
+
+                if (writeBatch.Length == 0)
+                {
+                    break;
+                }
+
+                EmitOutageSummaryIfDue(_timeProvider.GetUtcNow());
+                if (!firstBatch && replayDelay > TimeSpan.Zero)
+                {
+                    await DelayWithTimeProviderAsync(replayDelay, ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                }
+
+                firstBatch = false;
+                var outcome = await ExecuteWriteBatchAsync(writeBatch, isReplay: true, ct).ConfigureAwait(false);
+                if (outcome is BatchOutcome.TransientFailed or BatchOutcome.FatalFailed)
+                {
+                    return;
+                }
             }
 
-            if (!firstBatch && replayDelay > TimeSpan.Zero)
+            while (true)
             {
-                await DelayWithTimeProviderAsync(replayDelay, ct).ConfigureAwait(false);
-                ct.ThrowIfCancellationRequested();
+                TagSampleRecord[] sampleBatch;
+                lock (_queueLock)
+                {
+                    sampleBatch = DrainSampleQueueLocked(replayBatchSize);
+                }
+
+                if (sampleBatch.Length == 0)
+                {
+                    break;
+                }
+
+                EmitOutageSummaryIfDue(_timeProvider.GetUtcNow());
+                if (!firstBatch && replayDelay > TimeSpan.Zero)
+                {
+                    await DelayWithTimeProviderAsync(replayDelay, ct).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                }
+
+                firstBatch = false;
+                var outcome = await ExecuteSampleBatchAsync(sampleBatch, isReplay: true, ct).ConfigureAwait(false);
+                if (outcome is BatchOutcome.TransientFailed or BatchOutcome.FatalFailed)
+                {
+                    return;
+                }
             }
 
-            firstBatch = false;
-            var outcome = await ExecuteWriteBatchAsync(writeBatch, isReplay: true, ct).ConfigureAwait(false);
-            if (outcome is BatchOutcome.TransientFailed or BatchOutcome.FatalFailed)
+            if (HasPendingSpill() || (_hasPendingSpoolData && CanSpoolToDisk()))
             {
-                return;
-            }
-        }
-
-        while (true)
-        {
-            TagSampleRecord[] sampleBatch;
-            lock (_queueLock)
-            {
-                sampleBatch = DrainSampleQueueLocked(replayBatchSize);
+                continue;
             }
 
-            if (sampleBatch.Length == 0)
-            {
-                break;
-            }
-
-            if (!firstBatch && replayDelay > TimeSpan.Zero)
-            {
-                await DelayWithTimeProviderAsync(replayDelay, ct).ConfigureAwait(false);
-                ct.ThrowIfCancellationRequested();
-            }
-
-            firstBatch = false;
-            var outcome = await ExecuteSampleBatchAsync(sampleBatch, isReplay: true, ct).ConfigureAwait(false);
-            if (outcome is BatchOutcome.TransientFailed or BatchOutcome.FatalFailed)
-            {
-                return;
-            }
+            break;
         }
 
         ResetBackoff();
@@ -1240,6 +1273,11 @@ public sealed class TagHistoryWriter : ITagHistoryWriter
             return null;
         }
 
+        if (remainingWrites.Length == 0 && remainingSamples.Length == 0 && !_hasPendingSpoolData)
+        {
+            return null;
+        }
+
         try
         {
             await _spool!.SaveSessionMetadataAsync(new SpoolSessionMetadata(completedSession, _tags), CancellationToken.None).ConfigureAwait(false);
@@ -1513,9 +1551,8 @@ public sealed class TagHistoryWriter : ITagHistoryWriter
         }
     }
 
-    private void RecordShutdownSummary(SessionRecord session, string finalStatus, bool hasPendingSpool, string? spoolPath)
+    private void RecordShutdownSummary(SessionRecord session, bool hasPendingSpool, string? spoolPath)
     {
-        _ = finalStatus;
         var summary = new DbShutdownSummary(
             session.SessionId,
             State,
@@ -1591,6 +1628,14 @@ public sealed class TagHistoryWriter : ITagHistoryWriter
         lock (_queueLock)
         {
             return _accepting;
+        }
+    }
+
+    private bool HasPendingSpill()
+    {
+        lock (_queueLock)
+        {
+            return _pendingSpillSamples.Count > 0 || _pendingSpillWrites.Count > 0;
         }
     }
 

@@ -664,6 +664,28 @@ public sealed class TagHistoryWriterResilienceTests
             Assert.True(writer.LastShutdownSummary.HasPendingSpool);
             Assert.Equal(1, writer.LastShutdownSummary.SamplesSpooled);
         }
+
+        // Case C: Degraded shutdown with zero buffered/spooled rows must not leave an orphan session.json folder.
+        await using (var emptyOfflineRepo = new FakeTagHistoryRepository
+        {
+            FailOnRegister = new NpgsqlException("refused", new IOException("refused")),
+        })
+        {
+            var offlineOptions = CreateOptions(allowOfflineStart: true, batchSize: 10, flushIntervalMs: 60_000);
+            var spool = new InMemorySampleSpool();
+            await using var writer = new TagHistoryWriter(emptyOfflineRepo, offlineOptions, time, spool: spool, jitterRandom: static () => 0.5);
+            var sessionId = UuidV7.NewGuid(time);
+            await writer.StartAsync(CreateSession(sessionId, "Empty_Degraded_Shutdown"), []);
+            Assert.Equal(DbWriterState.Degraded, writer.State);
+
+            await writer.CompleteAsync(SessionStatus.Completed);
+
+            Assert.NotNull(writer.LastShutdownSummary);
+            Assert.False(writer.LastShutdownSummary.HasPendingSpool);
+            Assert.Null(writer.LastShutdownSummary.SpoolSessionPath);
+            Assert.Empty(spool.PendingSessionIds);
+            Assert.Equal(0, spool.TotalSaveMetadataCalls);
+        }
     }
 
     private static DatabaseOptions CreateOptions(
