@@ -551,7 +551,7 @@ ORDER BY time;
 -- 5. Commissioning write annotations
 SELECT
   w.time,
-  t.tag_name || ' = ' || w.requested_value || ' (FC 0x' || UPPER(LPAD(TO_HEX(w.function_code), 2, '0')) || ', ok=' || w.succeeded || ')' AS text,
+  t.tag_name || ' = ' || w.requested_value || ' (FC 0x' || UPPER(LPAD(TO_HEX(w.function_code::int), 2, '0')) || ', ok=' || w.succeeded || ')' AS text,
   s.session_name AS tags
 FROM tag_writes w
 JOIN sessions s ON s.session_id = w.session_id

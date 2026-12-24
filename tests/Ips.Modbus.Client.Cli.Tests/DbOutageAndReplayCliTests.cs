@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Ips.Modbus.Client.Cli;
 using Ips.Modbus.Client.Core;
@@ -40,17 +41,17 @@ public sealed class DbOutageAndReplayCliTests : IDisposable
     public async Task RunWithAllowOfflineStartPollsImmediatelyAndBootstrapsOnRecovery()
     {
         var manifestPath = CreateManifestAndCsv("offline");
-        var time = new FakeTimeProvider(FixedNow);
+        var time = new TrackingFakeTimeProvider(FixedNow);
         await using var server = new InMemoryModbusTcpServer(time);
         server.HoldingRegisters[0] = 240;
 
-        var dbOnline = false;
-        var callOrder = new List<string>();
+        var dbOnline = 0;
+        var callOrder = new ConcurrentQueue<string>();
         var migrator = new FakeSchemaMigrator
         {
             OnMigrateAsync = (_, _) =>
             {
-                if (!dbOnline)
+                if (Volatile.Read(ref dbOnline) == 0)
                 {
                     return Task.FromResult(new SchemaMigrationResult(
                         false,
@@ -59,7 +60,7 @@ public sealed class DbOutageAndReplayCliTests : IDisposable
                         new NpgsqlException("refused", new IOException("refused"))));
                 }
 
-                callOrder.Add("migrate");
+                callOrder.Enqueue("migrate");
                 return Task.FromResult(new SchemaMigrationResult(true, ["001_initial_schema.sql"], null));
             },
         };
@@ -67,23 +68,25 @@ public sealed class DbOutageAndReplayCliTests : IDisposable
         {
             OnRegisterAsync = (_, _, _) =>
             {
-                callOrder.Add("register");
+                callOrder.Enqueue("register");
                 return Task.CompletedTask;
             },
             OnInsertSamplesAsync = (_, _) =>
             {
-                if (!dbOnline)
+                if (Volatile.Read(ref dbOnline) == 0)
                 {
                     throw new NpgsqlException("down", new IOException("down"));
                 }
 
-                callOrder.Add("insert");
+                callOrder.Enqueue("insert");
                 return Task.CompletedTask;
             },
         };
 
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
+        using var rawStdout = new StringWriter();
+        using var rawStderr = new StringWriter();
+        var stdout = TextWriter.Synchronized(rawStdout);
+        var stderr = TextWriter.Synchronized(rawStderr);
         using var cts = new CancellationTokenSource();
         var runtime = new CliRuntimeContext(
             server,
@@ -101,16 +104,53 @@ public sealed class DbOutageAndReplayCliTests : IDisposable
             runtime,
             cts.Token);
 
-        await WaitUntilAsync(() => CountLines(stdout.ToString()) >= 1);
-        Assert.Empty(repo.Sessions);
+        var completed = false;
+        int exitCode;
+        try
+        {
+            await WaitUntilAsync(() =>
+                CountLines(ReadWriter(stdout, rawStdout)) >= 1
+                && time.GetOneShotTimerCount(TimeSpan.FromMilliseconds(1000)) >= 1);
+            Assert.Empty(repo.Sessions);
 
-        // Bring DB online and advance time past reconnect backoff (up to 1.2s with +20% jitter).
-        dbOnline = true;
-        time.Advance(TimeSpan.FromSeconds(2));
-        await WaitUntilAsync(() => repo.Samples.Count >= 1);
+            // Bring DB online and advance time past reconnect backoff (up to 1.2s with +20% jitter).
+            // Advance gently if the 1s PeriodicTimer re-armed the backoff delay concurrently.
+            Volatile.Write(ref dbOnline, 1);
+            time.Advance(TimeSpan.FromSeconds(2));
+            var polls = 0;
+            await WaitUntilAsync(() =>
+            {
+                if (repo.Samples.Count >= 1)
+                {
+                    return true;
+                }
 
-        await cts.CancelAsync();
-        var exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+                if (++polls % 10 == 0)
+                {
+                    time.Advance(TimeSpan.FromMilliseconds(500));
+                }
+
+                return false;
+            });
+
+            await cts.CancelAsync();
+            exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+            completed = true;
+        }
+        finally
+        {
+            if (!completed)
+            {
+                await cts.CancelAsync();
+                try
+                {
+                    await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch
+                {
+                }
+            }
+        }
 
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.Equal(["migrate", "register", "insert"], callOrder.Take(3).ToArray());
@@ -212,10 +252,12 @@ public sealed class DbOutageAndReplayCliTests : IDisposable
         };
 
         // 1) Run hits outage and shuts down gracefully, dumping samples + completed session.json to spool.
-        using (var stdout = new StringWriter())
-        using (var stderr = new StringWriter())
+        using (var rawStdout = new StringWriter())
+        using (var rawStderr = new StringWriter())
         using (var cts = new CancellationTokenSource())
         {
+            var stdout = TextWriter.Synchronized(rawStdout);
+            var stderr = TextWriter.Synchronized(rawStderr);
             var runtime = new CliRuntimeContext(
                 server,
                 time,
@@ -233,13 +275,33 @@ public sealed class DbOutageAndReplayCliTests : IDisposable
                 runtime,
                 cts.Token);
 
-            await WaitUntilAsync(() => CountLines(stdout.ToString()) >= 1);
-            await Task.Delay(50);
-            await cts.CancelAsync();
-            var exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+            var completed = false;
+            int exitCode;
+            try
+            {
+                await WaitUntilAsync(() => CountLines(ReadWriter(stdout, rawStdout)) >= 1);
+                await Task.Delay(50);
+                await cts.CancelAsync();
+                exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+                completed = true;
+            }
+            finally
+            {
+                if (!completed)
+                {
+                    await cts.CancelAsync();
+                    try
+                    {
+                        await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
 
             Assert.Equal(ExitCodes.Success, exitCode);
-            Assert.Contains("db replay", stderr.ToString(), StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("db replay", ReadWriter(stderr, rawStderr), StringComparison.OrdinalIgnoreCase);
         }
 
         Assert.True(Directory.Exists(_spoolDir));
@@ -298,8 +360,10 @@ public sealed class DbOutageAndReplayCliTests : IDisposable
             OnInsertSamplesAsync = async (_, ct) => await blockTcs.Task.WaitAsync(ct),
         };
 
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
+        using var rawStdout = new StringWriter();
+        using var rawStderr = new StringWriter();
+        var stdout = TextWriter.Synchronized(rawStdout);
+        var stderr = TextWriter.Synchronized(rawStderr);
         using var cancelCts = new CancellationTokenSource();
         using var forceAbortCts = new CancellationTokenSource();
 
@@ -321,12 +385,34 @@ public sealed class DbOutageAndReplayCliTests : IDisposable
             runtime,
             cancelCts.Token);
 
-        await WaitUntilAsync(() => CountLines(stdout.ToString()) >= 1);
-        await cancelCts.CancelAsync();
-        await Task.Delay(30);
-        await forceAbortCts.CancelAsync();
+        var completed = false;
+        int exitCode;
+        try
+        {
+            await WaitUntilAsync(() => CountLines(ReadWriter(stdout, rawStdout)) >= 1);
+            await cancelCts.CancelAsync();
+            await Task.Delay(30);
+            await forceAbortCts.CancelAsync();
 
-        var exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+            exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+            completed = true;
+        }
+        finally
+        {
+            if (!completed)
+            {
+                await cancelCts.CancelAsync();
+                await forceAbortCts.CancelAsync();
+                try
+                {
+                    await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch
+                {
+                }
+            }
+        }
+
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.True(Directory.Exists(_spoolDir));
         Assert.Single(Directory.GetDirectories(_spoolDir));
@@ -437,6 +523,14 @@ public sealed class DbOutageAndReplayCliTests : IDisposable
             }
             """);
         return manifestPath;
+    }
+
+    private static string ReadWriter(TextWriter syncWriter, StringWriter inner)
+    {
+        lock (syncWriter)
+        {
+            return inner.ToString();
+        }
     }
 
     private static int CountLines(string text) =>

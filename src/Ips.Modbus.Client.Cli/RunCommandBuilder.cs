@@ -322,7 +322,6 @@ internal static class RunCommandBuilder
                 Task HandlePollEventAsync(SessionPollEvent ev, InteractiveRunHost? interactiveHost)
                 {
                     interactiveHost?.OnPollEvent(ev);
-                    sink.WriteCycle(ev.Cycle);
                     if (writer is not null && historyFilter is not null)
                     {
                         var records = historyFilter.Filter(ev.Cycle.Samples);
@@ -332,6 +331,7 @@ internal static class RunCommandBuilder
                         }
                     }
 
+                    sink.WriteCycle(ev.Cycle);
                     return Task.CompletedTask;
                 }
 

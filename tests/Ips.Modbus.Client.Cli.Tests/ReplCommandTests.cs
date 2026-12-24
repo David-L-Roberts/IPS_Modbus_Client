@@ -692,28 +692,32 @@ public sealed class ReplCommandTests : IDisposable
             ModbusTCP,HR:0,Volt_A,RO,UINT16,ABCD,1.0,0.0,V,1,None,,,,Voltage A
             """);
 
-        var time = new FakeTimeProvider(FixedNow);
+        var time = new TrackingFakeTimeProvider(FixedNow);
         await using var server = new InMemoryModbusTcpServer(time);
         server.HoldingRegisters[0] = 230;
         var router = new RoutingTcpStreamConnector();
         router.Register("10.0.1.20", 502, server);
 
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
+        using var rawStdout = new StringWriter();
+        using var rawStderr = new StringWriter();
+        var stdout = TextWriter.Synchronized(rawStdout);
+        var stderr = TextWriter.Synchronized(rawStderr);
         var reader = new ScriptedReplLineReader(isInteractive: true)
             .EnqueueLine("watch Volt_A --on-change --interval-ms 500")
             .EnqueueModalWatchStop(async ct =>
             {
-                await WaitUntilAsync(() => CountLines(stdout.ToString()) >= 1);
+                await WaitUntilAsync(() =>
+                    CountLines(ReadWriter(stdout, rawStdout)) >= 1
+                    && time.GetOneShotTimerCount(TimeSpan.FromMilliseconds(500)) >= 1);
                 // Cycle 2 with unchanged value should be suppressed by --on-change.
                 time.Advance(TimeSpan.FromMilliseconds(500));
-                await Task.Delay(50, ct);
-                Assert.Equal(1, CountLines(stdout.ToString()));
+                await WaitUntilAsync(() => time.GetOneShotTimerCount(TimeSpan.FromMilliseconds(500)) >= 2);
+                Assert.Equal(1, CountLines(ReadWriter(stdout, rawStdout)));
 
                 // Cycle 3 with changed value emits a second record.
                 server.HoldingRegisters[0] = 235;
                 time.Advance(TimeSpan.FromMilliseconds(500));
-                await WaitUntilAsync(() => CountLines(stdout.ToString()) >= 2);
+                await WaitUntilAsync(() => CountLines(ReadWriter(stdout, rawStdout)) >= 2);
             })
             .EnqueueLine("read Volt_A")
             .EnqueueLine("exit");
@@ -726,7 +730,7 @@ public sealed class ReplCommandTests : IDisposable
             runtime);
 
         Assert.Equal(ExitCodes.Success, exitCode);
-        var lines = stdout.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var lines = ReadWriter(stdout, rawStdout).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         Assert.Equal(3, lines.Length);
         Assert.Contains("230", lines[0], StringComparison.Ordinal);
         Assert.Contains("235", lines[1], StringComparison.Ordinal);
@@ -905,9 +909,17 @@ public sealed class ReplCommandTests : IDisposable
         return count;
     }
 
+    private static string ReadWriter(TextWriter syncWriter, StringWriter inner)
+    {
+        lock (syncWriter)
+        {
+            return inner.ToString();
+        }
+    }
+
     private static CliRuntimeContext CreateInteractiveRuntime(
         RoutingTcpStreamConnector router,
-        FakeTimeProvider time,
+        TimeProvider time,
         ScriptedReplLineReader reader) =>
         new(
             router,

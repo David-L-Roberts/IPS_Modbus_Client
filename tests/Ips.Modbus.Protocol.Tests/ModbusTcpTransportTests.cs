@@ -392,6 +392,21 @@ public sealed class ModbusTcpTransportTests
         Assert.Equal(System.Net.Sockets.SocketError.ConnectionRefused, socketResult.SocketErrorCode);
     }
 
+    [Fact]
+    public async Task DisposeAsyncCancelsActiveConnectionsAndDoesNotDeadlock()
+    {
+        var server = new InMemoryModbusTcpServer(new FakeTimeProvider());
+        var conn = await server.ConnectAsync(new TcpConnectionOptions("127.0.0.1", 502));
+        try
+        {
+            await server.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2));
+        }
+        finally
+        {
+            await conn.DisposeAsync();
+        }
+    }
+
     private sealed class SingleStreamConnector(Stream stream, Action onFault) : ITcpStreamConnector
     {
         public Task<ITcpConnection> ConnectAsync(TcpConnectionOptions options, CancellationToken cancellationToken = default) =>

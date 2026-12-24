@@ -176,6 +176,7 @@ public sealed class InMemoryModbusTcpServer : ITcpStreamConnector, IAsyncDisposa
     private readonly ConcurrentQueue<Exception> _connectFailures = new();
     private readonly List<RecordedServerRequest> _recordedRequests = [];
     private readonly List<Task> _serverTasks = [];
+    private readonly CancellationTokenSource _disposeCts = new();
     private readonly object _gate = new();
 
     private int _connectionCount;
@@ -234,13 +235,15 @@ public sealed class InMemoryModbusTcpServer : ITcpStreamConnector, IAsyncDisposa
 
         Interlocked.Increment(ref _connectionCount);
         var (clientStream, serverStream) = DuplexPipeStream.CreatePair();
-        var serverCts = new CancellationTokenSource();
-        var serverToken = serverCts.Token;
-        var connection = new InMemoryTcpConnection(this, clientStream, serverCts);
-
-        var serverTask = Task.Run(() => ServeConnectionAsync(serverStream, serverToken), CancellationToken.None);
+        InMemoryTcpConnection connection;
         lock (_gate)
         {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            var serverCts = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token);
+            var serverToken = serverCts.Token;
+            connection = new InMemoryTcpConnection(this, clientStream, serverCts);
+
+            var serverTask = Task.Run(() => ServeConnectionAsync(serverStream, serverToken), CancellationToken.None);
             _serverTasks.Add(serverTask);
         }
 
@@ -249,19 +252,27 @@ public sealed class InMemoryModbusTcpServer : ITcpStreamConnector, IAsyncDisposa
 
     public async ValueTask DisposeAsync()
     {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
         Task[] tasks;
         lock (_gate)
         {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
             tasks = [.. _serverTasks];
         }
 
-        await Task.WhenAll(tasks).ConfigureAwait(false);
+        try
+        {
+            await _disposeCts.CancelAsync().ConfigureAwait(false);
+            await Task.WhenAll(tasks).ConfigureAwait(false);
+        }
+        finally
+        {
+            _disposeCts.Dispose();
+        }
     }
 
     internal static async Task WriteChunkedAsync(Stream stream, byte[] bytes, int chunkSize, CancellationToken ct)

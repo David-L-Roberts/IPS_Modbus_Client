@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using Ips.Modbus.Client.Core;
@@ -358,16 +359,16 @@ public sealed class TagHistoryWriterResilienceTests
     [Fact]
     public async Task ExponentialBackoffScalesFromMinToMaxWithJitterAndResetsAfterSuccess()
     {
-        var time = new FakeTimeProvider(T0);
+        var time = new TrackingFakeTimeProvider(T0);
         var options = CreateOptions(batchSize: 1, flushIntervalMs: 60_000, reconnectMinDelayMs: 1000, reconnectMaxDelayMs: 30_000, replayBatchDelayMs: 0);
-        var attemptTimes = new List<DateTimeOffset>();
+        var attemptTimes = new ConcurrentQueue<DateTimeOffset>();
 
         await using var repo = new FakeTagHistoryRepository();
-        var fail = true;
+        var fail = 1;
         repo.OnInsertSamplesAsync = (_, _) =>
         {
-            attemptTimes.Add(time.GetUtcNow());
-            if (fail)
+            attemptTimes.Enqueue(time.GetUtcNow());
+            if (Volatile.Read(ref fail) != 0)
             {
                 throw new NpgsqlException("down", new IOException("reset"));
             }
@@ -380,32 +381,76 @@ public sealed class TagHistoryWriterResilienceTests
         var sessionId = UuidV7.NewGuid(time);
         await writer.StartAsync(CreateSession(sessionId, "Backoff_Test"), []);
 
+        var timersBefore = time.TotalOneShotTimerCount;
         Assert.True(writer.TryEnqueueSample(Sample(sessionId, 0, 1)));
-        await WaitUntilAsync(() => attemptTimes.Count == 1 && writer.NextReconnectAt is { } next && next > time.GetUtcNow());
+        await WaitUntilAsync(() =>
+            attemptTimes.Count == 1
+            && writer.NextReconnectAt is { } next
+            && next > time.GetUtcNow()
+            && time.TotalOneShotTimerCount > timersBefore);
+
+        var nextSummary = T0.AddSeconds(30);
 
         // Expected delays: 1s, 2s, 4s, 8s, 16s, 30s, 30s
         int[] expectedSeconds = [1, 2, 4, 8, 16, 30, 30];
         foreach (var delaySec in expectedSeconds)
         {
             var countBefore = attemptTimes.Count;
-            time.Advance(TimeSpan.FromMilliseconds(delaySec * 1000 - 100));
+            var next = writer.NextReconnectAt!.Value;
+            Assert.Equal(time.GetUtcNow().AddSeconds(delaySec), next);
+            var beforeEdge = next - TimeSpan.FromMilliseconds(100);
+
+            // Step cleanly through any 30s OutageSummaryInterval wake before advancing to the reconnect edge.
+            while (nextSummary <= beforeEdge)
+            {
+                timersBefore = time.TotalOneShotTimerCount;
+                time.Advance(nextSummary - time.GetUtcNow());
+                await WaitUntilAsync(() => time.TotalOneShotTimerCount > timersBefore);
+                nextSummary = nextSummary.AddSeconds(30);
+            }
+
+            var remainingToBeforeEdge = beforeEdge - time.GetUtcNow();
+            if (remainingToBeforeEdge > TimeSpan.Zero)
+            {
+                time.Advance(remainingToBeforeEdge);
+            }
+
             await Task.Delay(25);
             Assert.Equal(countBefore, attemptTimes.Count);
 
+            timersBefore = time.TotalOneShotTimerCount;
             time.Advance(TimeSpan.FromMilliseconds(100));
-            await WaitUntilAsync(() => attemptTimes.Count == countBefore + 1 && writer.NextReconnectAt is { } next && next > time.GetUtcNow());
+            await WaitUntilAsync(() =>
+                attemptTimes.Count == countBefore + 1
+                && writer.NextReconnectAt is { } updated
+                && updated > time.GetUtcNow()
+                && time.TotalOneShotTimerCount > timersBefore);
         }
 
         // Recover for one write => resets backoff to 1s.
-        fail = false;
-        time.Advance(TimeSpan.FromSeconds(30));
+        Volatile.Write(ref fail, 0);
+        var recoveryTarget = writer.NextReconnectAt!.Value;
+        while (nextSummary < recoveryTarget)
+        {
+            timersBefore = time.TotalOneShotTimerCount;
+            time.Advance(nextSummary - time.GetUtcNow());
+            await WaitUntilAsync(() => time.TotalOneShotTimerCount > timersBefore);
+            nextSummary = nextSummary.AddSeconds(30);
+        }
+
+        time.Advance(recoveryTarget - time.GetUtcNow());
         await WaitUntilAsync(() => writer.State == DbWriterState.Healthy && repo.Samples.Count == 1);
 
         // Trigger a new outage and confirm first retry happens after 1s (not 30s).
-        fail = true;
+        Volatile.Write(ref fail, 1);
         var beforeNewOutage = attemptTimes.Count;
+        timersBefore = time.TotalOneShotTimerCount;
         Assert.True(writer.TryEnqueueSample(Sample(sessionId, 1, 2)));
-        await WaitUntilAsync(() => attemptTimes.Count == beforeNewOutage + 1 && writer.NextReconnectAt is { } next && next > time.GetUtcNow());
+        await WaitUntilAsync(() =>
+            attemptTimes.Count == beforeNewOutage + 1
+            && writer.NextReconnectAt is { } next2
+            && next2 > time.GetUtcNow()
+            && time.TotalOneShotTimerCount > timersBefore);
 
         time.Advance(TimeSpan.FromMilliseconds(1000));
         await WaitUntilAsync(() => attemptTimes.Count == beforeNewOutage + 2);
@@ -686,6 +731,64 @@ public sealed class TagHistoryWriterResilienceTests
             Assert.Empty(spool.PendingSessionIds);
             Assert.Equal(0, spool.TotalSaveMetadataCalls);
         }
+    }
+
+    [Fact]
+    public async Task CompleteAsyncWhileReplayingSkipsThrottleDelayAndCompletesCleanly()
+    {
+        var time = new TrackingFakeTimeProvider(T0);
+        var options = CreateOptions(
+            allowOfflineStart: true,
+            flushIntervalMs: 1000,
+            reconnectMinDelayMs: 1000,
+            reconnectMaxDelayMs: 1000,
+            replayBatchSize: 1,
+            replayBatchDelayMs: 5000);
+
+        var dbOnline = 0;
+        await using var repo = new FakeTagHistoryRepository
+        {
+            OnRegisterAsync = (_, _, _) =>
+            {
+                if (Volatile.Read(ref dbOnline) == 0)
+                {
+                    throw new NpgsqlException("refused", new IOException("refused"));
+                }
+
+                return Task.CompletedTask;
+            },
+        };
+
+        await using var writer = new TagHistoryWriter(
+            repo,
+            options,
+            time,
+            jitterRandom: static () => 0.5);
+
+        var sessionId = UuidV7.NewGuid(time);
+        await writer.StartAsync(CreateSession(sessionId, "Replay_Shutdown_Test"), []);
+        Assert.Equal(DbWriterState.Degraded, writer.State);
+
+        Assert.True(writer.TryEnqueueSample(Sample(sessionId, 0, 10)));
+        Assert.True(writer.TryEnqueueSample(Sample(sessionId, 1, 20)));
+
+        // Bring DB online and advance past the deterministic 1000ms reconnect delay.
+        Volatile.Write(ref dbOnline, 1);
+        time.Advance(TimeSpan.FromSeconds(1));
+
+        // Batch 1 is inserted; worker now waits on the 5000ms replay throttle delay before Batch 2.
+        await WaitUntilAsync(() =>
+            repo.Samples.Count == 1
+            && writer.State == DbWriterState.Replaying
+            && time.GetOneShotTimerCount(TimeSpan.FromMilliseconds(5000)) >= 1);
+
+        // CompleteAsync must wake the replay throttle sleep without advancing fake time.
+        await writer.CompleteAsync(SessionStatus.Completed).WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal(2, repo.Samples.Count);
+        Assert.Equal(DbWriterState.Healthy, writer.State);
+        var update = Assert.Single(repo.CompletionUpdates);
+        Assert.Equal(SessionStatus.Completed, update.Status);
     }
 
     private static DatabaseOptions CreateOptions(

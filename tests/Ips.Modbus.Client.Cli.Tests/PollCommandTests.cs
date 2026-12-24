@@ -35,7 +35,7 @@ public sealed class PollCommandTests : IDisposable
     [Fact]
     public async Task PollRawModeEmitsFlushedNdjsonOnBothNdjsonAndJsonFormats()
     {
-        var time = new FakeTimeProvider(FixedNow);
+        var time = new TrackingFakeTimeProvider(FixedNow);
         await using var server = new InMemoryModbusTcpServer(time);
         server.HoldingRegisters[100] = 0x42F6;
         server.HoldingRegisters[101] = 0xE666;
@@ -50,7 +50,7 @@ public sealed class PollCommandTests : IDisposable
             stderr,
             runtime);
 
-        await WaitUntilAsync(() => server.RecordedRequests.Count == 1);
+        await WaitUntilAsync(() => time.GetTimerCount(TimeSpan.FromMilliseconds(500)) >= 1);
         time.Advance(TimeSpan.FromMilliseconds(500));
         var exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -149,7 +149,7 @@ public sealed class PollCommandTests : IDisposable
     [Fact]
     public async Task PollOnChangeSuppressesUnchangedValuesAndEmitsChanges()
     {
-        var time = new FakeTimeProvider(FixedNow);
+        var time = new TrackingFakeTimeProvider(FixedNow);
         await using var server = new InMemoryModbusTcpServer(time);
         server.HoldingRegisters[5] = 100;
 
@@ -163,10 +163,10 @@ public sealed class PollCommandTests : IDisposable
             stderr,
             runtime);
 
-        await WaitUntilAsync(() => server.RecordedRequests.Count == 1);
+        await WaitUntilAsync(() => time.GetTimerCount(TimeSpan.FromMilliseconds(1000)) >= 1);
         time.Advance(TimeSpan.FromMilliseconds(1000)); // cycle 2: still 100 -> suppressed
 
-        await WaitUntilAsync(() => server.RecordedRequests.Count == 2);
+        await WaitUntilAsync(() => time.GetTimerCount(TimeSpan.FromMilliseconds(1000)) >= 2);
         server.HoldingRegisters[5] = 101;
         time.Advance(TimeSpan.FromMilliseconds(1000)); // cycle 3: changed to 101 -> emitted
 
@@ -251,7 +251,7 @@ public sealed class PollCommandTests : IDisposable
     [Fact]
     public async Task PollOutStreamsIndependentlyAndMidStreamDiskErrorFlushesAndExits1()
     {
-        var time = new FakeTimeProvider(FixedNow);
+        var time = new TrackingFakeTimeProvider(FixedNow);
         await using var server = new InMemoryModbusTcpServer(time);
         server.HoldingRegisters[0] = 1;
 
@@ -267,7 +267,7 @@ public sealed class PollCommandTests : IDisposable
                 stderr,
                 runtime);
 
-            await WaitUntilAsync(() => server.RecordedRequests.Count == 1);
+            await WaitUntilAsync(() => time.GetTimerCount(TimeSpan.FromMilliseconds(100)) >= 1);
             server.HoldingRegisters[0] = 2;
             time.Advance(TimeSpan.FromMilliseconds(100));
             var exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
@@ -298,7 +298,7 @@ public sealed class PollCommandTests : IDisposable
                 stderr,
                 runtime);
 
-            await WaitUntilAsync(() => server.RecordedRequests.Count == 3);
+            await WaitUntilAsync(() => time.GetTimerCount(TimeSpan.FromMilliseconds(100)) >= 2);
             time.Advance(TimeSpan.FromMilliseconds(100));
             var exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
 
@@ -311,7 +311,7 @@ public sealed class PollCommandTests : IDisposable
     [Fact]
     public async Task PollOutOverwriteTruncatesExistingFileAndDurationCompletesNaturally()
     {
-        var time = new FakeTimeProvider(FixedNow);
+        var time = new TrackingFakeTimeProvider(FixedNow);
         await using var server = new InMemoryModbusTcpServer(time);
         server.HoldingRegisters[0] = 88;
 
@@ -328,9 +328,9 @@ public sealed class PollCommandTests : IDisposable
             stderr,
             runtime);
 
-        await WaitUntilAsync(() => server.RecordedRequests.Count == 1);
+        await WaitUntilAsync(() => time.GetTimerCount(TimeSpan.FromMilliseconds(1000)) >= 1);
         time.Advance(TimeSpan.FromMilliseconds(1000)); // cycle 2 at t=1000ms
-        await WaitUntilAsync(() => server.RecordedRequests.Count == 2);
+        await WaitUntilAsync(() => time.GetTimerCount(TimeSpan.FromMilliseconds(1000)) >= 2);
         time.Advance(TimeSpan.FromMilliseconds(500)); // duration 1500ms reached
 
         var exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
@@ -348,7 +348,7 @@ public sealed class PollCommandTests : IDisposable
     [Fact]
     public async Task PollSignalExitCodesReturn0ForIndefiniteAnd130ForFinite()
     {
-        var time = new FakeTimeProvider(FixedNow);
+        var time = new TrackingFakeTimeProvider(FixedNow);
         await using var server = new InMemoryModbusTcpServer(time);
         server.HoldingRegisters[0] = 7;
 
@@ -365,8 +365,7 @@ public sealed class PollCommandTests : IDisposable
                 runtime,
                 cts.Token);
 
-            await WaitUntilAsync(() => server.RecordedRequests.Count == 1);
-            await Task.Delay(15);
+            await WaitUntilAsync(() => time.GetTimerCount(TimeSpan.FromMilliseconds(1000)) >= 1);
             await cts.CancelAsync();
             var exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.Equal(ExitCodes.Success, exitCode);
@@ -385,8 +384,7 @@ public sealed class PollCommandTests : IDisposable
                 runtime,
                 cts.Token);
 
-            await WaitUntilAsync(() => server.RecordedRequests.Count == 2);
-            await Task.Delay(15);
+            await WaitUntilAsync(() => time.GetTimerCount(TimeSpan.FromMilliseconds(1000)) >= 2);
             await cts.CancelAsync();
             var exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.Equal(ExitCodes.Interrupted, exitCode);
@@ -405,8 +403,7 @@ public sealed class PollCommandTests : IDisposable
                 runtime,
                 cts.Token);
 
-            await WaitUntilAsync(() => server.RecordedRequests.Count == 3);
-            await Task.Delay(15);
+            await WaitUntilAsync(() => time.GetTimerCount(TimeSpan.FromMilliseconds(1000)) >= 3);
             await cts.CancelAsync();
             var exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.Equal(ExitCodes.Interrupted, exitCode);

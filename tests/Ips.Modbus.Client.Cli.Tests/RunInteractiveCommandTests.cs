@@ -118,7 +118,7 @@ public sealed class RunInteractiveCommandTests : IDisposable
         var manifestPath = CreateSingleServerManifest("modal_isolation", pollPeriodMs: 1000);
         var logFile = Path.Combine(_tempDir, "live.log");
         var outFile = Path.Combine(_tempDir, "live.ndjson");
-        var time = new FakeTimeProvider(FixedNow);
+        var time = new TrackingFakeTimeProvider(FixedNow);
         await using var server = new InMemoryModbusTcpServer(time);
         server.HoldingRegisters[0] = 240;
 
@@ -141,14 +141,21 @@ public sealed class RunInteractiveCommandTests : IDisposable
                 Assert.Equal("ips[modal_isolation]> ", prompt);
 
                 // Wait for initial poll cycle to complete and enqueue sample (visible via --out).
-                await WaitUntilAsync(() => CountLinesSafe(ReadSharedText(outFile)) >= 1);
+                await WaitUntilAsync(() =>
+                    CountLinesSafe(ReadSharedText(outFile)) >= 1
+                    && time.GetOneShotTimerCount(TimeSpan.FromMilliseconds(1000)) >= 1);
                 time.Advance(TimeSpan.FromMilliseconds(1000));
-                await WaitUntilAsync(() => repo.Samples.Count >= 1);
+                await WaitUntilAsync(() =>
+                    repo.Samples.Count >= 1
+                    && CountLinesSafe(ReadSharedText(outFile)) >= 2
+                    && time.GetOneShotTimerCount(TimeSpan.FromMilliseconds(1000)) >= 2);
 
                 // Advance time through an extra poll cycle while prompt is active.
                 var beforeExtraOutLines = CountLinesSafe(ReadSharedText(outFile));
                 time.Advance(TimeSpan.FromMilliseconds(1000));
-                await WaitUntilAsync(() => CountLinesSafe(ReadSharedText(outFile)) >= beforeExtraOutLines + 1);
+                await WaitUntilAsync(() =>
+                    CountLinesSafe(ReadSharedText(outFile)) >= beforeExtraOutLines + 1
+                    && time.GetOneShotTimerCount(TimeSpan.FromMilliseconds(1000)) >= 3);
 
                 // Trigger a transient DB failure so an async notice is emitted while prompt is active.
                 repo.FailOnInsertSamples = new NpgsqlException("transient outage", new IOException("net down"));
@@ -212,7 +219,7 @@ public sealed class RunInteractiveCommandTests : IDisposable
             serverBReadOnly: true,
             serverBEnableHistory: false);
 
-        var time = new FakeTimeProvider(FixedNow);
+        var time = new TrackingFakeTimeProvider(FixedNow);
         await using var serverA = new InMemoryModbusTcpServer(time);
         await using var serverB = new InMemoryModbusTcpServer(time);
         serverA.HoldingRegisters[0] = 240;
@@ -240,8 +247,10 @@ public sealed class RunInteractiveCommandTests : IDisposable
             .EnqueueAsync(async (prompt, ct) =>
             {
                 Assert.Equal("ips[modal_inspect]> ", prompt);
-                await WaitUntilAsync(() => serverA.RecordedRequests.Count >= 1 && serverB.RecordedRequests.Count >= 1);
-                await Task.Delay(30, ct);
+                await WaitUntilAsync(() =>
+                    serverA.RecordedRequests.Count >= 1
+                    && serverB.RecordedRequests.Count >= 1
+                    && time.GetOneShotTimerCount(TimeSpan.FromSeconds(1)) >= 2);
                 time.Advance(TimeSpan.FromSeconds(1));
                 await WaitUntilAsync(() => repo.Samples.Count >= 1);
                 return ReplReadResult.FromLine("help");
@@ -264,9 +273,12 @@ public sealed class RunInteractiveCommandTests : IDisposable
             .EnqueueAsync(async (prompt, ct) =>
             {
                 Assert.Equal("ips[modal_inspect]> ", prompt);
+                await WaitUntilAsync(() => time.GetOneShotTimerCount(TimeSpan.FromSeconds(1)) >= 4);
                 var beforeB = serverB.RecordedRequests.Count;
                 time.Advance(TimeSpan.FromSeconds(1));
-                await WaitUntilAsync(() => serverB.RecordedRequests.Count >= beforeB + 1);
+                await WaitUntilAsync(() =>
+                    serverB.RecordedRequests.Count >= beforeB + 1
+                    && time.GetOneShotTimerCount(TimeSpan.FromSeconds(1)) >= 6);
                 // Allow poller callback to update latest sample cache.
                 await Task.Delay(50, ct);
 
@@ -389,7 +401,7 @@ public sealed class RunInteractiveCommandTests : IDisposable
     public async Task RunInteractiveWatchTapsBackgroundPollerWithZeroExtraWireTrafficRejectsIntervalMsAndReturnsCleanly()
     {
         var manifestPath = CreateSingleServerManifest("modal_watch", pollPeriodMs: 1000);
-        var time = new FakeTimeProvider(FixedNow);
+        var time = new TrackingFakeTimeProvider(FixedNow);
         await using var server = new InMemoryModbusTcpServer(time);
         server.HoldingRegisters[0] = 230;
 
@@ -406,11 +418,14 @@ public sealed class RunInteractiveCommandTests : IDisposable
         var requestsAfterWatch1 = 0;
         var requestsBeforeWatch2 = 0;
         var requestsAfterWatch2 = 0;
+        var expectedPollTimers = 1;
 
         var reader = new ScriptedReplLineReader(isInteractive: true)
             .EnqueueAsync(async (_, _) =>
             {
-                await WaitUntilAsync(() => CountLinesSafe(ReadSharedText(outFile)) >= 1);
+                await WaitUntilAsync(() =>
+                    CountLinesSafe(ReadSharedText(outFile)) >= 1
+                    && time.GetOneShotTimerCount(TimeSpan.FromSeconds(1)) >= expectedPollTimers);
                 return ReplReadResult.FromLine("watch --interval-ms 500");
             })
             .EnqueueLine("watch HR:99")
@@ -425,8 +440,12 @@ public sealed class RunInteractiveCommandTests : IDisposable
                 for (var i = 1; i <= 3; i++)
                 {
                     var expectedOut = CountLinesSafe(ReadSharedText(outFile)) + 1;
+                    await WaitUntilAsync(() => time.GetOneShotTimerCount(TimeSpan.FromSeconds(1)) >= expectedPollTimers);
                     time.Advance(TimeSpan.FromSeconds(1));
-                    await WaitUntilAsync(() => CountLinesSafe(ReadSharedText(outFile)) >= expectedOut);
+                    expectedPollTimers++;
+                    await WaitUntilAsync(() =>
+                        CountLinesSafe(ReadSharedText(outFile)) >= expectedOut
+                        && time.GetOneShotTimerCount(TimeSpan.FromSeconds(1)) >= expectedPollTimers);
                 }
 
                 requestsAfterWatch1 = server.RecordedRequests.Count;
@@ -441,13 +460,20 @@ public sealed class RunInteractiveCommandTests : IDisposable
             {
                 // Same value -> suppressed; changed value -> emitted.
                 var expectedOut = CountLinesSafe(ReadSharedText(outFile)) + 1;
+                await WaitUntilAsync(() => time.GetOneShotTimerCount(TimeSpan.FromSeconds(1)) >= expectedPollTimers);
                 time.Advance(TimeSpan.FromSeconds(1));
-                await WaitUntilAsync(() => CountLinesSafe(ReadSharedText(outFile)) >= expectedOut);
+                expectedPollTimers++;
+                await WaitUntilAsync(() =>
+                    CountLinesSafe(ReadSharedText(outFile)) >= expectedOut
+                    && time.GetOneShotTimerCount(TimeSpan.FromSeconds(1)) >= expectedPollTimers);
 
                 server.HoldingRegisters[0] = 245;
                 expectedOut = CountLinesSafe(ReadSharedText(outFile)) + 1;
                 time.Advance(TimeSpan.FromSeconds(1));
-                await WaitUntilAsync(() => CountLinesSafe(ReadSharedText(outFile)) >= expectedOut);
+                expectedPollTimers++;
+                await WaitUntilAsync(() =>
+                    CountLinesSafe(ReadSharedText(outFile)) >= expectedOut
+                    && time.GetOneShotTimerCount(TimeSpan.FromSeconds(1)) >= expectedPollTimers);
 
                 requestsAfterWatch2 = server.RecordedRequests.Count;
                 Assert.NotNull(cancelHandler);
@@ -458,8 +484,12 @@ public sealed class RunInteractiveCommandTests : IDisposable
             {
                 // Polling and DB ingestion continue uninterrupted after returning from watch.
                 var outBefore = CountLinesSafe(ReadSharedText(outFile));
+                await WaitUntilAsync(() => time.GetOneShotTimerCount(TimeSpan.FromSeconds(1)) >= expectedPollTimers);
                 time.Advance(TimeSpan.FromSeconds(1));
-                await WaitUntilAsync(() => CountLinesSafe(ReadSharedText(outFile)) >= outBefore + 1);
+                expectedPollTimers++;
+                await WaitUntilAsync(() =>
+                    CountLinesSafe(ReadSharedText(outFile)) >= outBefore + 1
+                    && time.GetOneShotTimerCount(TimeSpan.FromSeconds(1)) >= expectedPollTimers);
                 time.Advance(TimeSpan.FromSeconds(1));
                 await WaitUntilAsync(() => repo.Samples.Count >= 4);
                 return ReplReadResult.FromLine("exit");
@@ -619,7 +649,7 @@ public sealed class RunInteractiveCommandTests : IDisposable
             serverBReadOnly: false,
             serverBEnableHistory: false);
 
-        var time = new FakeTimeProvider(FixedNow);
+        var time = new TrackingFakeTimeProvider(FixedNow);
         await using var serverA = new InMemoryModbusTcpServer(time);
         await using var serverB = new InMemoryModbusTcpServer(time);
         serverA.HoldingRegisters[0] = 240;
@@ -686,9 +716,14 @@ public sealed class RunInteractiveCommandTests : IDisposable
             .EnqueueConfirmationAsync(async ct =>
             {
                 serverA.ResponseSelector = _ => ScriptedServerResponse.Hang();
+                var beforeTimeoutTimers = time.GetOneShotTimerCount(TimeSpan.FromMilliseconds(500));
+                var beforeFc03 = serverA.RecordedRequests.Count(r => r.FunctionCode == 0x03);
+                await WaitUntilAsync(() => time.GetOneShotTimerCount(TimeSpan.FromSeconds(1)) >= 2);
                 // Trigger background poll failure to mark PLC_A Offline while awaiting [y/N].
                 time.Advance(TimeSpan.FromSeconds(1));
-                await WaitUntilAsync(() => serverA.RecordedRequests.Any(r => r.FunctionCode == 0x03));
+                await WaitUntilAsync(() =>
+                    serverA.RecordedRequests.Count(r => r.FunctionCode == 0x03) >= beforeFc03 + 1
+                    && time.GetOneShotTimerCount(TimeSpan.FromMilliseconds(500)) >= beforeTimeoutTimers + 1);
                 time.Advance(TimeSpan.FromMilliseconds(600));
                 await WaitUntilAsync(() => serverA.FaultedConnectionCount >= 1);
                 await Task.Delay(50, ct);
@@ -776,7 +811,7 @@ public sealed class RunInteractiveCommandTests : IDisposable
     public async Task RunInteractiveWriteWithNonZeroVerifyDelayReleasesGateForPolling()
     {
         var manifestPath = CreateSingleServerManifest("verify_delay_gate", pollPeriodMs: 100);
-        var time = new FakeTimeProvider(FixedNow);
+        var time = new TrackingFakeTimeProvider(FixedNow);
         await using var server = new InMemoryModbusTcpServer(time);
         server.HoldingRegisters[0] = 10;
 
@@ -794,15 +829,21 @@ public sealed class RunInteractiveCommandTests : IDisposable
         var reader = new ScriptedReplLineReader(isInteractive: true)
             .EnqueueAsync(async (_, ct) =>
             {
-                await WaitUntilAsync(() => server.RecordedRequests.Count >= 1);
+                await WaitUntilAsync(() =>
+                    server.RecordedRequests.Count >= 1
+                    && time.GetOneShotTimerCount(TimeSpan.FromMilliseconds(100)) >= 1);
                 driverTask = Task.Run(async () =>
                 {
                     await writeExecutedTcs.Task.WaitAsync(ct);
                     var afterWriteCount = server.RecordedRequests.Count;
                     // Poll period is 100ms while verify-delay-ms is 200ms: poll must acquire the released gate first.
-                    await Task.Delay(30, ct);
+                    await WaitUntilAsync(() =>
+                        time.GetOneShotTimerCount(TimeSpan.FromMilliseconds(200)) >= 1
+                        && time.GetOneShotTimerCount(TimeSpan.FromMilliseconds(100)) >= 1);
                     time.Advance(TimeSpan.FromMilliseconds(100));
-                    await WaitUntilAsync(() => server.RecordedRequests.Count >= afterWriteCount + 1);
+                    await WaitUntilAsync(() =>
+                        server.RecordedRequests.Count >= afterWriteCount + 1
+                        && time.GetOneShotTimerCount(TimeSpan.FromMilliseconds(100)) >= 2);
                     time.Advance(TimeSpan.FromMilliseconds(100));
                 }, ct);
                 return ReplReadResult.FromLine("write Voltage 50 --verify --verify-delay-ms 200 --yes");
@@ -876,7 +917,13 @@ public sealed class RunInteractiveCommandTests : IDisposable
             })
             .EnqueueLine("exit");
 
-        var runtime = CreateInteractiveRuntime(server, time, reader, repo, spool: spool);
+        var runtime = CreateInteractiveRuntime(
+            server,
+            time,
+            reader,
+            repo,
+            spool: spool,
+            getEnvironmentVariable: static key => key == "IPS_DB_RECONNECT_MIN_DELAY_MS" ? "30000" : null);
 
         var exitCode = await CliApplication.RunAsync(
             [
@@ -1068,17 +1115,19 @@ public sealed class RunInteractiveCommandTests : IDisposable
 
     private CliRuntimeContext CreateInteractiveRuntime(
         ITcpStreamConnector connector,
-        FakeTimeProvider time,
+        TimeProvider time,
         ScriptedReplLineReader reader,
         FakeTagHistoryRepository repo,
         FakeSchemaMigrator? migrator = null,
-        ISampleSpool? spool = null) =>
+        ISampleSpool? spool = null,
+        Func<string, string?>? getEnvironmentVariable = null) =>
         new(
             connector,
             time,
             IsOutputRedirected: true,
             NoColorEnv: null,
             IsErrorRedirected: true,
+            GetEnvironmentVariable: getEnvironmentVariable,
             BaseDirectory: _tempDir,
             IsInputRedirected: false,
             InputReader: TextReader.Null,

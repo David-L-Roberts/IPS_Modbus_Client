@@ -232,7 +232,7 @@ public sealed class DbAndRunPersistenceCommandTests : IDisposable
             }
             """);
 
-        var time = new FakeTimeProvider(FixedNow);
+        var time = new TrackingFakeTimeProvider(FixedNow);
         await using var server = new InMemoryModbusTcpServer(time);
         server.HoldingRegisters[0] = 230;
 
@@ -248,8 +248,10 @@ public sealed class DbAndRunPersistenceCommandTests : IDisposable
             ["IPS_DB_FLUSH_INTERVAL_MS"] = "500",
         };
 
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
+        using var rawStdout = new StringWriter();
+        using var rawStderr = new StringWriter();
+        var stdout = TextWriter.Synchronized(rawStdout);
+        var stderr = TextWriter.Synchronized(rawStderr);
         using var cts = new CancellationTokenSource();
         var runtime = new CliRuntimeContext(
             server,
@@ -268,21 +270,45 @@ public sealed class DbAndRunPersistenceCommandTests : IDisposable
             runtime,
             cts.Token);
 
-        // First poll: 230 logged to stdout AND history baseline.
-        await WaitUntilAsync(() => CountLines(stdout.ToString()) >= 1);
+        var completed = false;
+        int exitCode;
+        try
+        {
+            // First poll: 230 logged to stdout AND history baseline.
+            await WaitUntilAsync(() =>
+                CountLines(ReadWriter(stdout, rawStdout)) >= 1
+                && time.GetOneShotTimerCount(TimeSpan.FromMilliseconds(1000)) >= 1);
 
-        // Second poll (+1s): change to 232 (< deadband 5) => stdout emits, history suppresses!
-        server.HoldingRegisters[0] = 232;
-        time.Advance(TimeSpan.FromMilliseconds(1000));
-        await WaitUntilAsync(() => CountLines(stdout.ToString()) >= 2);
+            // Second poll (+1s): change to 232 (< deadband 5) => stdout emits, history suppresses!
+            server.HoldingRegisters[0] = 232;
+            time.Advance(TimeSpan.FromMilliseconds(1000));
+            await WaitUntilAsync(() =>
+                CountLines(ReadWriter(stdout, rawStdout)) >= 2
+                && time.GetOneShotTimerCount(TimeSpan.FromMilliseconds(1000)) >= 2);
 
-        // Third poll (+1s): change to 236 (diff 6 >= deadband 5 vs 230) => history logs!
-        server.HoldingRegisters[0] = 236;
-        time.Advance(TimeSpan.FromMilliseconds(1000));
-        await WaitUntilAsync(() => CountLines(stdout.ToString()) >= 3);
+            // Third poll (+1s): change to 236 (diff 6 >= deadband 5 vs 230) => history logs!
+            server.HoldingRegisters[0] = 236;
+            time.Advance(TimeSpan.FromMilliseconds(1000));
+            await WaitUntilAsync(() => CountLines(ReadWriter(stdout, rawStdout)) >= 3);
 
-        await cts.CancelAsync();
-        var exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await cts.CancelAsync();
+            exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+            completed = true;
+        }
+        finally
+        {
+            if (!completed)
+            {
+                await cts.CancelAsync();
+                try
+                {
+                    await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch
+                {
+                }
+            }
+        }
 
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.Equal(1, migrator.CallCount);
@@ -306,8 +332,8 @@ public sealed class DbAndRunPersistenceCommandTests : IDisposable
         Assert.Equal([230L, 236L], repo.Samples.OrderBy(static s => s.Time).Select(static s => s.ValueInt!.Value).ToArray());
 
         // Password never appears in stdout or stderr.
-        Assert.DoesNotContain("EnvDbSecret99!", stdout.ToString(), StringComparison.Ordinal);
-        Assert.DoesNotContain("EnvDbSecret99!", stderr.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("EnvDbSecret99!", ReadWriter(stdout, rawStdout), StringComparison.Ordinal);
+        Assert.DoesNotContain("EnvDbSecret99!", ReadWriter(stderr, rawStderr), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -343,10 +369,12 @@ public sealed class DbAndRunPersistenceCommandTests : IDisposable
         var repo = new FakeTagHistoryRepository();
 
         // 1) --no-auto-migrate skips migration
-        using (var stdout = new StringWriter())
-        using (var stderr = new StringWriter())
+        using (var rawStdout = new StringWriter())
+        using (var rawStderr = new StringWriter())
         using (var cts = new CancellationTokenSource())
         {
+            var stdout = TextWriter.Synchronized(rawStdout);
+            var stderr = TextWriter.Synchronized(rawStderr);
             var runtime = new CliRuntimeContext(
                 server,
                 time,
@@ -362,9 +390,29 @@ public sealed class DbAndRunPersistenceCommandTests : IDisposable
                 runtime,
                 cts.Token);
 
-            await WaitUntilAsync(() => CountLines(stdout.ToString()) >= 1);
-            await cts.CancelAsync();
-            var exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+            var completed = false;
+            int exitCode;
+            try
+            {
+                await WaitUntilAsync(() => CountLines(ReadWriter(stdout, rawStdout)) >= 1);
+                await cts.CancelAsync();
+                exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+                completed = true;
+            }
+            finally
+            {
+                if (!completed)
+                {
+                    await cts.CancelAsync();
+                    try
+                    {
+                        await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
 
             Assert.Equal(ExitCodes.Success, exitCode);
             Assert.Equal(0, migrator.CallCount);
@@ -408,6 +456,14 @@ public sealed class DbAndRunPersistenceCommandTests : IDisposable
     }
 
     private static string EscapeJson(string value) => value.Replace("\\", "\\\\", StringComparison.Ordinal);
+
+    private static string ReadWriter(TextWriter syncWriter, StringWriter inner)
+    {
+        lock (syncWriter)
+        {
+            return inner.ToString();
+        }
+    }
 
     private static int CountLines(string text) =>
         text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Length;

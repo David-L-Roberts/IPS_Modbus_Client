@@ -97,8 +97,10 @@ public sealed class RunCommandTests : IDisposable
         router.Register("10.0.1.10", 502, serverA);
         router.Register("10.0.1.11", 502, serverB);
 
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
+        using var rawStdout = new StringWriter();
+        using var rawStderr = new StringWriter();
+        var stdout = TextWriter.Synchronized(rawStdout);
+        var stderr = TextWriter.Synchronized(rawStderr);
         using var cts = new CancellationTokenSource();
         var runtime = new CliRuntimeContext(router, time, IsOutputRedirected: true, NoColorEnv: null);
 
@@ -109,12 +111,32 @@ public sealed class RunCommandTests : IDisposable
             runtime,
             cts.Token);
 
-        await WaitUntilAsync(() => CountLines(stdout.ToString()) >= 2);
-        await cts.CancelAsync();
-        var exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+        var completed = false;
+        int exitCode;
+        try
+        {
+            await WaitUntilAsync(() => CountLines(ReadWriter(stdout, rawStdout)) >= 2);
+            await cts.CancelAsync();
+            exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+            completed = true;
+        }
+        finally
+        {
+            if (!completed)
+            {
+                await cts.CancelAsync();
+                try
+                {
+                    await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch
+                {
+                }
+            }
+        }
 
         Assert.Equal(ExitCodes.Success, exitCode);
-        var lines = stdout.ToString().Trim().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var lines = ReadWriter(stdout, rawStdout).Trim().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         Assert.Equal(2, lines.Length);
 
         var sessionIds = new HashSet<string>(StringComparer.Ordinal);
@@ -164,8 +186,10 @@ public sealed class RunCommandTests : IDisposable
         await using var server = new InMemoryModbusTcpServer(time);
         server.HoldingRegisters[0] = 120;
 
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
+        using var rawStdout = new StringWriter();
+        using var rawStderr = new StringWriter();
+        var stdout = TextWriter.Synchronized(rawStdout);
+        var stderr = TextWriter.Synchronized(rawStderr);
         using var cts = new CancellationTokenSource();
         var runtime = new CliRuntimeContext(server, time, IsOutputRedirected: true, NoColorEnv: null);
 
@@ -176,12 +200,32 @@ public sealed class RunCommandTests : IDisposable
             runtime,
             cts.Token);
 
-        await WaitUntilAsync(() => CountLines(stdout.ToString()) >= 2);
-        await cts.CancelAsync();
-        var exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+        var completed = false;
+        int exitCode;
+        try
+        {
+            await WaitUntilAsync(() => CountLines(ReadWriter(stdout, rawStdout)) >= 2);
+            await cts.CancelAsync();
+            exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+            completed = true;
+        }
+        finally
+        {
+            if (!completed)
+            {
+                await cts.CancelAsync();
+                try
+                {
+                    await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch
+                {
+                }
+            }
+        }
 
         Assert.Equal(ExitCodes.Success, exitCode);
-        var lines = stdout.ToString().Trim().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var lines = ReadWriter(stdout, rawStdout).Trim().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         Assert.Equal("timestamp,session_id,target,unit_id,tag,address,data_type,raw_hex,value,units,quality,quality_detail", lines[0]);
         Assert.Contains(",PLC_A,1,Volt_A,HR:0,UINT16,0x0078,120,V,Good,", lines[1], StringComparison.Ordinal);
     }
@@ -215,8 +259,10 @@ public sealed class RunCommandTests : IDisposable
         await using var server = new InMemoryModbusTcpServer(time);
         server.HoldingRegisters[0] = 230;
 
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
+        using var rawStdout = new StringWriter();
+        using var rawStderr = new StringWriter();
+        var stdout = TextWriter.Synchronized(rawStdout);
+        var stderr = TextWriter.Synchronized(rawStderr);
         using var cts = new CancellationTokenSource();
         var runtime = new CliRuntimeContext(server, time, IsOutputRedirected: true, NoColorEnv: null);
 
@@ -227,12 +273,32 @@ public sealed class RunCommandTests : IDisposable
             runtime,
             cts.Token);
 
-        await WaitUntilAsync(() => CountLines(stdout.ToString()) >= 3);
-        await cts.CancelAsync();
-        var exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+        var completed = false;
+        int exitCode;
+        try
+        {
+            await WaitUntilAsync(() => CountLines(ReadWriter(stdout, rawStdout)) >= 3);
+            await cts.CancelAsync();
+            exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+            completed = true;
+        }
+        finally
+        {
+            if (!completed)
+            {
+                await cts.CancelAsync();
+                try
+                {
+                    await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch
+                {
+                }
+            }
+        }
 
         Assert.Equal(ExitCodes.Success, exitCode);
-        var output = stdout.ToString();
+        var output = ReadWriter(stdout, rawStdout);
         Assert.DoesNotContain("\x1b[", output, StringComparison.Ordinal);
         var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         Assert.StartsWith("Timestamp", lines[0], StringComparison.Ordinal);
@@ -325,10 +391,12 @@ public sealed class RunCommandTests : IDisposable
         server.HoldingRegisters[0] = 1;
 
         // 1) Manifest enables file logging by default in <baseDir>/logs.
-        using (var stdout = new StringWriter())
-        using (var stderr = new StringWriter())
+        using (var rawStdout = new StringWriter())
+        using (var rawStderr = new StringWriter())
         using (var cts = new CancellationTokenSource())
         {
+            var stdout = TextWriter.Synchronized(rawStdout);
+            var stderr = TextWriter.Synchronized(rawStderr);
             var runtime = new CliRuntimeContext(server, time, IsOutputRedirected: true, NoColorEnv: null, BaseDirectory: baseDir);
             var runTask = CliApplication.RunAsync(
                 ["run", "--manifest", manifestPath, "--format", "ndjson"],
@@ -337,9 +405,30 @@ public sealed class RunCommandTests : IDisposable
                 runtime,
                 cts.Token);
 
-            await WaitUntilAsync(() => CountLines(stdout.ToString()) >= 1);
-            await cts.CancelAsync();
-            var exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+            var completed = false;
+            int exitCode;
+            try
+            {
+                await WaitUntilAsync(() => CountLines(ReadWriter(stdout, rawStdout)) >= 1);
+                await cts.CancelAsync();
+                exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+                completed = true;
+            }
+            finally
+            {
+                if (!completed)
+                {
+                    await cts.CancelAsync();
+                    try
+                    {
+                        await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+
             Assert.Equal(ExitCodes.Success, exitCode);
         }
 
@@ -353,10 +442,12 @@ public sealed class RunCommandTests : IDisposable
         // 2) --no-file-logging overrides manifest file_logging: true.
         var baseDisabled1 = Path.Combine(_tempDir, "base-disabled-1");
         Directory.CreateDirectory(baseDisabled1);
-        using (var stdout = new StringWriter())
-        using (var stderr = new StringWriter())
+        using (var rawStdout = new StringWriter())
+        using (var rawStderr = new StringWriter())
         using (var cts = new CancellationTokenSource())
         {
+            var stdout = TextWriter.Synchronized(rawStdout);
+            var stderr = TextWriter.Synchronized(rawStderr);
             var runtime = new CliRuntimeContext(server, time, IsOutputRedirected: true, NoColorEnv: null, BaseDirectory: baseDisabled1);
             var runTask = CliApplication.RunAsync(
                 ["run", "--manifest", manifestPath, "--no-file-logging", "--format", "ndjson"],
@@ -365,9 +456,30 @@ public sealed class RunCommandTests : IDisposable
                 runtime,
                 cts.Token);
 
-            await WaitUntilAsync(() => CountLines(stdout.ToString()) >= 1);
-            await cts.CancelAsync();
-            var exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+            var completed = false;
+            int exitCode;
+            try
+            {
+                await WaitUntilAsync(() => CountLines(ReadWriter(stdout, rawStdout)) >= 1);
+                await cts.CancelAsync();
+                exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+                completed = true;
+            }
+            finally
+            {
+                if (!completed)
+                {
+                    await cts.CancelAsync();
+                    try
+                    {
+                        await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+
             Assert.Equal(ExitCodes.Success, exitCode);
         }
 
@@ -376,10 +488,12 @@ public sealed class RunCommandTests : IDisposable
         // 3) --file-logging false overrides manifest file_logging: true.
         var baseDisabled2 = Path.Combine(_tempDir, "base-disabled-2");
         Directory.CreateDirectory(baseDisabled2);
-        using (var stdout = new StringWriter())
-        using (var stderr = new StringWriter())
+        using (var rawStdout = new StringWriter())
+        using (var rawStderr = new StringWriter())
         using (var cts = new CancellationTokenSource())
         {
+            var stdout = TextWriter.Synchronized(rawStdout);
+            var stderr = TextWriter.Synchronized(rawStderr);
             var runtime = new CliRuntimeContext(server, time, IsOutputRedirected: true, NoColorEnv: null, BaseDirectory: baseDisabled2);
             var runTask = CliApplication.RunAsync(
                 ["run", "--manifest", manifestPath, "--file-logging", "false", "--format", "ndjson"],
@@ -388,9 +502,30 @@ public sealed class RunCommandTests : IDisposable
                 runtime,
                 cts.Token);
 
-            await WaitUntilAsync(() => CountLines(stdout.ToString()) >= 1);
-            await cts.CancelAsync();
-            var exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+            var completed = false;
+            int exitCode;
+            try
+            {
+                await WaitUntilAsync(() => CountLines(ReadWriter(stdout, rawStdout)) >= 1);
+                await cts.CancelAsync();
+                exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+                completed = true;
+            }
+            finally
+            {
+                if (!completed)
+                {
+                    await cts.CancelAsync();
+                    try
+                    {
+                        await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+
             Assert.Equal(ExitCodes.Success, exitCode);
         }
 
@@ -429,6 +564,7 @@ public sealed class RunCommandTests : IDisposable
                   "server_ip": "10.0.1.10",
                   "server_protocol_address_id": 1,
                   "poll_period_ms": 500,
+                  "poll_timeout_ms": 2000,
                   "tag_mapping_csv": "{{EscapeJson(csvPath)}}",
                   "enable_tag_history": false
                 }
@@ -436,13 +572,15 @@ public sealed class RunCommandTests : IDisposable
             }
             """);
 
-        var time = new FakeTimeProvider(FixedNow);
+        var time = new TrackingFakeTimeProvider(FixedNow);
         await using var server = new InMemoryModbusTcpServer(time);
         server.HoldingRegisters[0] = 7;
 
         var failingWriter = new AlwaysFailingWriter();
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
+        using var rawStdout = new StringWriter();
+        using var rawStderr = new StringWriter();
+        var stdout = TextWriter.Synchronized(rawStdout);
+        var stderr = TextWriter.Synchronized(rawStderr);
         using var cts = new CancellationTokenSource();
         var runtime = new CliRuntimeContext(
             server,
@@ -459,18 +597,42 @@ public sealed class RunCommandTests : IDisposable
             runtime,
             cts.Token);
 
-        await WaitUntilAsync(() => CountLines(stdout.ToString()) >= 1);
-        time.Advance(TimeSpan.FromMilliseconds(500));
-        await WaitUntilAsync(() => CountLines(stdout.ToString()) >= 2);
-        time.Advance(TimeSpan.FromMilliseconds(500));
-        await WaitUntilAsync(() => CountLines(stdout.ToString()) >= 3);
+        var completed = false;
+        int exitCode;
+        try
+        {
+            await WaitUntilAsync(() =>
+                CountLines(ReadWriter(stdout, rawStdout)) >= 1
+                && time.GetOneShotTimerCount(TimeSpan.FromMilliseconds(500)) >= 1);
+            time.Advance(TimeSpan.FromMilliseconds(500));
+            await WaitUntilAsync(() =>
+                CountLines(ReadWriter(stdout, rawStdout)) >= 2
+                && time.GetOneShotTimerCount(TimeSpan.FromMilliseconds(500)) >= 2);
+            time.Advance(TimeSpan.FromMilliseconds(500));
+            await WaitUntilAsync(() => CountLines(ReadWriter(stdout, rawStdout)) >= 3);
 
-        await cts.CancelAsync();
-        var exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await cts.CancelAsync();
+            exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+            completed = true;
+        }
+        finally
+        {
+            if (!completed)
+            {
+                await cts.CancelAsync();
+                try
+                {
+                    await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch
+                {
+                }
+            }
+        }
 
         Assert.Equal(ExitCodes.Success, exitCode);
-        Assert.Equal(3, CountLines(stdout.ToString()));
-        var warnLines = stderr.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries)
+        Assert.Equal(3, CountLines(ReadWriter(stdout, rawStdout)));
+        var warnLines = ReadWriter(stderr, rawStderr).Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Where(l => l.Contains("Disabling --out file", StringComparison.Ordinal))
             .ToList();
         Assert.Single(warnLines);
@@ -516,7 +678,7 @@ public sealed class RunCommandTests : IDisposable
             }
             """);
 
-        var time = new FakeTimeProvider(FixedNow);
+        var time = new TrackingFakeTimeProvider(FixedNow);
         await using var healthy = new InMemoryModbusTcpServer(time);
         await using var down = new InMemoryModbusTcpServer(time);
         healthy.HoldingRegisters[0] = 11;
@@ -527,8 +689,10 @@ public sealed class RunCommandTests : IDisposable
         router.Register("10.0.1.10", 502, healthy);
         router.Register("10.0.1.11", 502, down);
 
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
+        using var rawStdout = new StringWriter();
+        using var rawStderr = new StringWriter();
+        var stdout = TextWriter.Synchronized(rawStdout);
+        var stderr = TextWriter.Synchronized(rawStderr);
         using var cts = new CancellationTokenSource();
         var runtime = new CliRuntimeContext(router, time, IsOutputRedirected: true, NoColorEnv: null);
 
@@ -539,19 +703,39 @@ public sealed class RunCommandTests : IDisposable
             runtime,
             cts.Token);
 
-        await WaitUntilAsync(() => CountLines(stdout.ToString()) >= 2);
-        var initialOut = stdout.ToString();
-        Assert.Contains("\"target\":\"Healthy\"", initialOut, StringComparison.Ordinal);
-        Assert.Contains("\"quality\":\"Good\"", initialOut, StringComparison.Ordinal);
-        Assert.Contains("\"target\":\"Down\"", initialOut, StringComparison.Ordinal);
-        Assert.Contains("\"quality\":\"BadDisconnected\"", initialOut, StringComparison.Ordinal);
+        var completed = false;
+        int exitCode;
+        try
+        {
+            await WaitUntilAsync(() => CountLines(ReadWriter(stdout, rawStdout)) >= 2);
+            var initialOut = ReadWriter(stdout, rawStdout);
+            Assert.Contains("\"target\":\"Healthy\"", initialOut, StringComparison.Ordinal);
+            Assert.Contains("\"quality\":\"Good\"", initialOut, StringComparison.Ordinal);
+            Assert.Contains("\"target\":\"Down\"", initialOut, StringComparison.Ordinal);
+            Assert.Contains("\"quality\":\"BadDisconnected\"", initialOut, StringComparison.Ordinal);
 
-        await Task.Delay(15);
-        time.Advance(TimeSpan.FromMilliseconds(2000));
-        await WaitUntilAsync(() => stdout.ToString().Contains("\"target\":\"Down\",\"unit_id\":1,\"tag\":\"D.Val\",\"address\":\"HR:0\",\"data_type\":\"UINT16\",\"raw_hex\":\"0x0016\"", StringComparison.Ordinal));
+            await WaitUntilAsync(() => time.GetOneShotTimerCount(TimeSpan.FromMilliseconds(2000)) >= 1);
+            time.Advance(TimeSpan.FromMilliseconds(2000));
+            await WaitUntilAsync(() => ReadWriter(stdout, rawStdout).Contains("\"target\":\"Down\",\"unit_id\":1,\"tag\":\"D.Val\",\"address\":\"HR:0\",\"data_type\":\"UINT16\",\"raw_hex\":\"0x0016\"", StringComparison.Ordinal));
 
-        await cts.CancelAsync();
-        var exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+            await cts.CancelAsync();
+            exitCode = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+            completed = true;
+        }
+        finally
+        {
+            if (!completed)
+            {
+                await cts.CancelAsync();
+                try
+                {
+                    await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+                }
+                catch
+                {
+                }
+            }
+        }
 
         Assert.Equal(ExitCodes.Success, exitCode);
         Assert.Equal(0, healthy.FaultedConnectionCount);
@@ -566,6 +750,14 @@ public sealed class RunCommandTests : IDisposable
     }
 
     private static string EscapeJson(string value) => value.Replace("\\", "\\\\", StringComparison.Ordinal);
+
+    private static string ReadWriter(TextWriter syncWriter, StringWriter inner)
+    {
+        lock (syncWriter)
+        {
+            return inner.ToString();
+        }
+    }
 
     private static int CountLines(string text) =>
         text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Length;

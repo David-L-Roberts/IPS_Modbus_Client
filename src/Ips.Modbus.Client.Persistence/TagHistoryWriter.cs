@@ -35,6 +35,7 @@ public sealed class TagHistoryWriter : ITagHistoryWriter
     private readonly SemaphoreSlim _wakeSignal = new(0);
     private readonly CancellationTokenSource _disposeCts = new();
     private readonly CancellationTokenSource _abortFlushCts = new();
+    private readonly CancellationTokenSource _drainingCts = new();
 
     private PeriodicTimer? _flushTimer;
     private Task? _workerTask;
@@ -313,6 +314,7 @@ public sealed class TagHistoryWriter : ITagHistoryWriter
         }
 
         _completed = true;
+        await _drainingCts.CancelAsync().ConfigureAwait(false);
 
         var session = _session;
         var currentState = State;
@@ -453,6 +455,7 @@ public sealed class TagHistoryWriter : ITagHistoryWriter
 
         await _disposeCts.CancelAsync().ConfigureAwait(false);
         await _abortFlushCts.CancelAsync().ConfigureAwait(false);
+        await _drainingCts.CancelAsync().ConfigureAwait(false);
         SignalWorker();
 
         if (_workerTask is not null)
@@ -462,6 +465,7 @@ public sealed class TagHistoryWriter : ITagHistoryWriter
 
         _flushTimer?.Dispose();
         _wakeSignal.Dispose();
+        _drainingCts.Dispose();
         _abortFlushCts.Dispose();
         _disposeCts.Dispose();
     }
@@ -512,6 +516,11 @@ public sealed class TagHistoryWriter : ITagHistoryWriter
                     break;
                 }
 
+                if (!IsAccepting() && State == DbWriterState.Degraded)
+                {
+                    break;
+                }
+
                 var now = _timeProvider.GetUtcNow();
                 TimeSpan? delayTimeout = null;
                 if (State == DbWriterState.Degraded)
@@ -548,6 +557,11 @@ public sealed class TagHistoryWriter : ITagHistoryWriter
                 }
 
                 if (Volatile.Read(ref _forceDumpRequested) || ct.IsCancellationRequested || State == DbWriterState.Failed)
+                {
+                    break;
+                }
+
+                if (!IsAccepting() && State == DbWriterState.Degraded)
                 {
                     break;
                 }
@@ -649,6 +663,24 @@ public sealed class TagHistoryWriter : ITagHistoryWriter
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+        }
+    }
+
+    private async Task DelayReplayBatchAsync(TimeSpan replayDelay, CancellationToken ct)
+    {
+        if (replayDelay <= TimeSpan.Zero || !IsAccepting())
+        {
+            return;
+        }
+
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _drainingCts.Token);
+        try
+        {
+            await Task.Delay(replayDelay, _timeProvider, linkedCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested && _drainingCts.IsCancellationRequested)
+        {
+            // Shutdown draining started: skip remaining replay throttle delay so backlog flushes promptly.
         }
     }
 
@@ -843,7 +875,7 @@ public sealed class TagHistoryWriter : ITagHistoryWriter
                 EmitOutageSummaryIfDue(_timeProvider.GetUtcNow());
                 if (!firstBatch && replayDelay > TimeSpan.Zero)
                 {
-                    await DelayWithTimeProviderAsync(replayDelay, ct).ConfigureAwait(false);
+                    await DelayReplayBatchAsync(replayDelay, ct).ConfigureAwait(false);
                     ct.ThrowIfCancellationRequested();
                 }
 
@@ -871,7 +903,7 @@ public sealed class TagHistoryWriter : ITagHistoryWriter
                 EmitOutageSummaryIfDue(_timeProvider.GetUtcNow());
                 if (!firstBatch && replayDelay > TimeSpan.Zero)
                 {
-                    await DelayWithTimeProviderAsync(replayDelay, ct).ConfigureAwait(false);
+                    await DelayReplayBatchAsync(replayDelay, ct).ConfigureAwait(false);
                     ct.ThrowIfCancellationRequested();
                 }
 
@@ -932,7 +964,7 @@ public sealed class TagHistoryWriter : ITagHistoryWriter
             {
                 if (offset > 0 && replayDelay > TimeSpan.Zero)
                 {
-                    await DelayWithTimeProviderAsync(replayDelay, ct).ConfigureAwait(false);
+                    await DelayReplayBatchAsync(replayDelay, ct).ConfigureAwait(false);
                     ct.ThrowIfCancellationRequested();
                 }
 
@@ -980,7 +1012,7 @@ public sealed class TagHistoryWriter : ITagHistoryWriter
             {
                 if (offset > 0 && replayDelay > TimeSpan.Zero)
                 {
-                    await DelayWithTimeProviderAsync(replayDelay, ct).ConfigureAwait(false);
+                    await DelayReplayBatchAsync(replayDelay, ct).ConfigureAwait(false);
                     ct.ThrowIfCancellationRequested();
                 }
 

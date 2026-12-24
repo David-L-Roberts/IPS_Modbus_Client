@@ -241,7 +241,7 @@ public sealed class BenchRunnerTests
     [Fact]
     public async Task ReconnectPacingDelaysExactIntervalAfterTransportErrorButNotAfterModbusException()
     {
-        var time = new FakeTimeProvider(FixedNow);
+        var time = new TrackingFakeTimeProvider(FixedNow);
         await using var server = new InMemoryModbusTcpServer(time);
 
         // Request 1: transport EOF -> triggers reconnect delay before request 2.
@@ -262,8 +262,10 @@ public sealed class BenchRunnerTests
             onReconnect: () => Interlocked.Increment(ref reconnectCallbacks));
 
         // Wait until request 1 has completed on the client and entered the 100ms reconnect delay.
-        await WaitUntilAsync(() => Volatile.Read(ref completedCount) == 1 && !runTask.IsCompleted);
-        await Task.Delay(20);
+        await WaitUntilAsync(() =>
+            Volatile.Read(ref completedCount) == 1
+            && !runTask.IsCompleted
+            && time.GetOneShotTimerCount(TimeSpan.FromMilliseconds(100)) >= 1);
         time.Advance(TimeSpan.FromMilliseconds(99));
         await Task.Delay(20);
         Assert.Single(server.RecordedRequests);
@@ -285,7 +287,7 @@ public sealed class BenchRunnerTests
     [Fact]
     public async Task ErrorCategorizationAndLatencyExcludeAllNonSucceededOutcomes()
     {
-        var time = new FakeTimeProvider(FixedNow);
+        var time = new TrackingFakeTimeProvider(FixedNow);
         await using var server = new InMemoryModbusTcpServer(time);
 
         // 1: success (10ms)
@@ -323,12 +325,14 @@ public sealed class BenchRunnerTests
 
         var runTask = BenchRunner.ExecuteAsync(request, server, time, NullModbusDiagnosticsSink.Instance);
 
-        await WaitUntilAsync(() => server.RecordedRequests.Count == 5);
-        await Task.Delay(20);
+        await WaitUntilAsync(() =>
+            server.RecordedRequests.Count == 5
+            && time.GetOneShotTimerCount(TimeSpan.FromMilliseconds(100)) >= 1);
         time.Advance(TimeSpan.FromMilliseconds(100)); // release reconnect before req 6
 
-        await WaitUntilAsync(() => server.RecordedRequests.Count == 6);
-        await Task.Delay(20);
+        await WaitUntilAsync(() =>
+            server.RecordedRequests.Count == 6
+            && time.GetOneShotTimerCount(TimeSpan.FromMilliseconds(500)) >= 6);
         time.Advance(TimeSpan.FromMilliseconds(500)); // trigger timeout on req 6
 
         var result = await runTask.WaitAsync(TimeSpan.FromSeconds(5));
@@ -431,11 +435,17 @@ public sealed class BenchRunnerTests
             timeout ?? TimeSpan.FromSeconds(2),
             reconnectDelay ?? TimeSpan.FromMilliseconds(100));
 
-    private static ScriptedServerResponse AdvanceAndRespondOk(FakeTimeProvider time, TimeSpan delta) => new()
+    private static ScriptedServerResponse AdvanceAndRespondOk(FakeTimeProvider time, TimeSpan delta) =>
+        AdvanceAndRespondOk(time.Advance, delta);
+
+    private static ScriptedServerResponse AdvanceAndRespondOk(TrackingFakeTimeProvider time, TimeSpan delta) =>
+        AdvanceAndRespondOk(time.Advance, delta);
+
+    private static ScriptedServerResponse AdvanceAndRespondOk(Action<TimeSpan> advance, TimeSpan delta) => new()
     {
         ExecuteAsync = async (req, stream, ct) =>
         {
-            time.Advance(delta);
+            advance(delta);
             await WriteHoldingRegOkAsync(req, stream, 10, ct).ConfigureAwait(false);
         },
     };
